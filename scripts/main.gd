@@ -9,7 +9,7 @@ const Level = preload("res://scripts/level.gd")
 
 const SHORT := {"speed": "신발", "hide": "숨기", "dig": "벽 부수기", "radar": "레이더", "wall": "벽 세우기", "trap": "덫"}
 
-enum S { TITLE, MULTI, JOIN, THEME, GENDER, ROLE, LOBBY, PLAY, SHOP, RESULT }
+enum S { TITLE, MULTI, JOIN, THEME, GENDER, ROLE, LOBBY, PLAY, SHOP, RESULT, PAUSE }
 
 var state := S.TITLE
 var view := Vector2(1280, 720)
@@ -41,6 +41,7 @@ var lobby_theme := ""
 var guest_n := 0
 var am_host := false
 var force_code := ""
+var pause_by := ""
 # 플레이 중
 var joy_finger := -1
 var joy_origin := Vector2.ZERO
@@ -394,6 +395,8 @@ func _on_msg(from: String, d: Dictionary) -> void:
 		match tt:
 			"me":
 				_lobby_set(from, d)
+			"pause":
+				set_pause(bool(d.on), lobby.get(from, {}).get("name", "친구"))
 			_:
 				if game and state in [S.PLAY, S.SHOP]:
 					game.on_guest_msg(from, d)
@@ -417,6 +420,11 @@ func _on_msg(from: String, d: Dictionary) -> void:
 			_begin(cfg)
 		"money":
 			add_money(int(d.n), "동전")
+		"pause":
+			if game and state in [S.PLAY, S.SHOP, S.PAUSE]:
+				game.paused = bool(d.on)
+				set_state(S.PAUSE if d.on else S.PLAY)
+				pause_by = d.get("by", "")
 		_:
 			if game:
 				game.on_host_msg(d)
@@ -480,6 +488,7 @@ func buttons() -> Array:
 			out.append(_b("leave", Rect2(v.x - 220, 30, 180, 70), "나가기", Color("546e7a")))
 		S.PLAY:
 			out.append(_b("shop", Rect2(v.x - 190, v.y - 150, 160, 120), "상점", Color("f9a825")))
+			out.append(_b("rest", Rect2(v.x - 190, v.y - 260, 160, 90), "쉬기", Color("26a69a")))
 			var i := 0
 			for it in D.items(my_team(), theme):
 				var n: int = inv.get(my_team() + ":" + it.id, 0)
@@ -492,6 +501,9 @@ func buttons() -> Array:
 			for k in items.size():
 				out.append(_b("buy:" + items[k].id, Rect2(cx + 230, 150 + k * 115, 180, 90), "%d원" % items[k].price, Color("43a047") if money >= items[k].price else Color("9e9e9e")))
 			out.append(_b("close", Rect2(cx - 120, v.y - 110, 240, 80), "닫기", Color("546e7a")))
+		S.PAUSE:
+			out.append(_b("resume", Rect2(cx - 250, v.y * 0.55, 240, 100), "계속하기", Color("43a047")))
+			out.append(_b("menu", Rect2(cx + 10, v.y * 0.55, 240, 100), "그만하기", Color("546e7a")))
 		S.RESULT:
 			if solo or net.is_host:
 				out.append(_b("again", Rect2(cx - 250, v.y - 200, 240, 100), "다시 하기", Color("43a047")))
@@ -562,6 +574,10 @@ func press(id: String) -> void:
 			set_state(S.SHOP)
 			if solo:
 				game.paused = true
+		"rest":
+			_req_pause(true)
+		"resume":
+			_req_pause(false)
 		"close":
 			set_state(S.PLAY)
 			game.paused = false
@@ -601,6 +617,26 @@ func press(id: String) -> void:
 				_use(id.substr(4))
 
 
+## 쉬기: 혼자면 바로, 같이 하면 모두 같이 멈춘다
+func _req_pause(on: bool) -> void:
+	if solo or net.is_host:
+		set_pause(on, "나")
+	else:
+		net.send(net_host_id(), {"t": "pause", "on": on})
+
+
+func set_pause(on: bool, who: String) -> void:
+	if game == null or not state in [S.PLAY, S.SHOP, S.PAUSE]:
+		return
+	game.paused = on
+	joy_finger = -1
+	joy_vec = Vector2.ZERO
+	set_state(S.PAUSE if on else S.PLAY)
+	pause_by = who
+	if not solo and net.is_host:
+		net.send("*", {"t": "pause", "on": on, "by": who})
+
+
 func _buy(k: String) -> void:
 	for it in D.items(my_team(), theme):
 		if it.id == k:
@@ -635,6 +671,8 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if state == S.JOIN and event.keycode >= KEY_0 and event.keycode <= KEY_9:
 			press("key:%d" % (event.keycode - KEY_0))
+		elif event.keycode in [KEY_P, KEY_ESCAPE] and state in [S.PLAY, S.PAUSE]:
+			_req_pause(state == S.PLAY)
 		elif state == S.PLAY and event.keycode >= KEY_1 and event.keycode <= KEY_4:
 			var its := D.items(my_team(), theme)
 			var i: int = event.keycode - KEY_1
@@ -732,6 +770,14 @@ func _draw_ui() -> void:
 			_draw_hud()
 			if state == S.SHOP:
 				_draw_shop()
+		S.PAUSE:
+			_draw_hud()
+			ui.draw_rect(Rect2(Vector2.ZERO, v), Color(0, 0, 0, 0.6))
+			_txt(Vector2(0, v.y * 0.35), "쉬는 중...", 110, Color("80cbc4"), HORIZONTAL_ALIGNMENT_CENTER, v.x)
+			var sub := "푹 쉬고 다시 해요!"
+			if not solo:
+				sub = "%s(이)가 쉬기를 눌렀어요. 모두 멈췄어요" % pause_by
+			_txt(Vector2(0, v.y * 0.35 + 70), _josa(sub), 36, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, v.x)
 		S.RESULT:
 			_draw_hud()
 			ui.draw_rect(Rect2(Vector2.ZERO, v), Color(0, 0, 0, 0.55))

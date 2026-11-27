@@ -22,6 +22,8 @@ var room := ""
 var buy_t := 8.0
 var shot_t := 6.0
 var results: Array = []
+var pause_t := 15.0
+var paused_once := false
 
 
 func _ready() -> void:
@@ -132,7 +134,19 @@ func _process(delta: float) -> void:
 						ready = false
 				if ready:
 					main.press("start")
+		S.PAUSE:
+			if net_role != "host":
+				shot("pause")
+				main.press("resume")
+				cd = 3.0
 		S.PLAY:
+			pause_t -= 0.4
+			if pause_t <= 0.0 and not paused_once and net_role != "host":
+				paused_once = true
+				print("[autoplay] rest")
+				main.press("rest")
+				cd = 3.0
+				return
 			buy_t -= 0.4
 			if buy_t <= 0.0:
 				buy_t = 9.0
