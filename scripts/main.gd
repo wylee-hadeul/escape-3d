@@ -474,9 +474,9 @@ func buttons() -> Array:
 					out.append(_b("key:" + keys[i], Rect2(60 + (i % 3) * 140, 250 + (i / 3) * 105, 130, 95), keys[i], col))
 			out.append(_b("back", Rect2(v.x - 220, 30, 180, 70), "뒤로", Color("546e7a")))
 		S.THEME:
-			for i in 3:
+			for i in 4:
 				var th: String = D.THEME_ORDER[i]
-				out.append(_b("theme:" + th, Rect2(40, 150 + i * 150, 480, 135), "", D.THEMES[th].floor.darkened(0.2)))
+				out.append(_b("theme:" + th, Rect2(40, 130 + i * 130, 480, 118), "", D.THEMES[th].floor.darkened(0.2)))
 			out.append(_b("back", Rect2(v.x - 220, 30, 180, 70), "뒤로", Color("546e7a")))
 		S.GENDER:
 			out.append(_b("g:m", Rect2(40, 220, 230, 160), "남자", Color("1e88e5")))
@@ -885,11 +885,11 @@ func _draw_ui() -> void:
 		_button(b)
 	# 역할 칸 위 글자/테마 카드 글자는 버튼 위에 다시
 	if state == S.THEME:
-		for i in 3:
+		for i in 4:
 			var th: Dictionary = D.THEMES[D.THEME_ORDER[i]]
-			var r := Rect2(40, 150 + i * 150, 480, 135)
-			_txt(r.position + Vector2(24, 62), th.name, 56)
-			_txt(r.position + Vector2(24, 108), th.desc, 26)
+			var r := Rect2(40, 130 + i * 130, 480, 118)
+			_txt(r.position + Vector2(24, 56), th.name, 50)
+			_txt(r.position + Vector2(24, 98), th.desc, 24)
 	if state == S.ROLE:
 		var cs := D.chars(theme, gender)
 		for i in cs.size():

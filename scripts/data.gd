@@ -25,6 +25,12 @@ const THEMES := {
 		"bars": Color("2b2b2b"), "prop": Color("6b5b4b"), "exit": Color("f9a825"), "sky": Color("4a5560"),
 		"key": "감방 열쇠", "exit_name": "탈출구", "esc_team": "도둑", "grd_team": "경찰",
 	},
+	"town": {
+		"name": "그냥 마을", "desc": "동네에서 술래를 피해 마을 밖으로",
+		"floor": Color("9ccc65"), "floor2": Color("93c25c"), "wall": Color("bcaaa4"), "wall_top": Color("8d6e63"),
+		"bars": Color("fafafa"), "prop": Color("2e7d32"), "exit": Color("ef6c00"), "sky": Color("a5d8ff"),
+		"key": "보물 열쇠", "exit_name": "마을 입구", "esc_team": "아이", "grd_team": "술래",
+	},
 	"zoo": {
 		"name": "동물원", "desc": "동물이 되어 사육사를 피해 탈출",
 		"floor": Color("7cb342"), "floor2": Color("72a83c"), "wall": Color("3f7d3a"), "wall_top": Color("2e6b2a"),
@@ -32,7 +38,7 @@ const THEMES := {
 		"key": "우리 열쇠", "exit_name": "정문", "esc_team": "동물", "grd_team": "사육사",
 	},
 }
-const THEME_ORDER := ["school", "prison", "zoo"]
+const THEME_ORDER := ["school", "prison", "zoo", "town"]
 
 ## 고를 수 있는 캐릭터: [id, 이름, 팀(esc/grd), 모델]
 static func chars(theme: String, gender: String) -> Array:
@@ -42,6 +48,8 @@ static func chars(theme: String, gender: String) -> Array:
 			return [["student", "%s학생" % g, "esc", "student_" + gender], ["teacher", "%s선생님" % g, "grd", "teacher_" + gender]]
 		"prison":
 			return [["thief", "도둑", "esc", "thief"], ["police", "경찰", "grd", "police"]]
+		"town":
+			return [["kid_m", "남자아이", "esc", "kid_m"], ["kid_f", "여자아이", "esc", "kid_f"], ["tagger", "술래", "grd", "tagger"]]
 		"zoo":
 			return [["dog", "강아지", "esc", "dog"], ["cat", "고양이", "esc", "cat"], ["monkey", "원숭이", "esc", "monkey"]]
 	return []
@@ -52,6 +60,7 @@ static func guard_model(theme: String, i: int) -> String:
 		"school": return "teacher_m" if i % 2 == 0 else "teacher_f"
 		"prison": return "police"
 		"zoo": return "keeper"
+		"town": return "tagger"
 	return "police"
 
 
@@ -60,14 +69,15 @@ static func escaper_model(theme: String, i: int) -> String:
 		"school": return "student_m" if i % 2 == 0 else "student_f"
 		"prison": return "thief"
 		"zoo": return ["dog", "cat", "monkey"][i % 3]
+		"town": return "kid_m" if i % 2 == 0 else "kid_f"
 	return "thief"
 
 
 ## 상점 아이템 (팀별). 이름은 테마마다 조금씩 다르다
 static func items(team: String, theme: String) -> Array:
 	if team == "esc":
-		var dig_name: String = {"school": "망치 (벽 부수기)", "prison": "숟가락 삽 (벽 뚫기)", "zoo": "땅파기 (벽 뚫기)"}[theme]
-		var hide_name: String = {"school": "투명 망토", "prison": "어둠 숨기", "zoo": "나뭇잎 위장"}[theme]
+		var dig_name: String = {"school": "망치 (벽 부수기)", "prison": "숟가락 삽 (벽 뚫기)", "zoo": "땅파기 (벽 뚫기)", "town": "삽 (담 뚫기)"}[theme]
+		var hide_name: String = {"school": "투명 망토", "prison": "어둠 숨기", "zoo": "나뭇잎 위장", "town": "상자 숨기"}[theme]
 		return [
 			{"id": "speed", "name": "빠른 신발", "price": 30, "desc": "6초 동안 빨라져요"},
 			{"id": "hide", "name": hide_name, "price": 50, "desc": "6초 동안 안 보여요"},

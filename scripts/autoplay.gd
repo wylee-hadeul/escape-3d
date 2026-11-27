@@ -23,6 +23,7 @@ var buy_t := 8.0
 var shot_t := 6.0
 var results: Array = []
 var need := 2
+var inhouse := false
 var pause_t := 15.0
 var paused_once := false
 
@@ -54,6 +55,8 @@ func _ready() -> void:
 		elif a.begins_with("--shots="):
 			shots_dir = a.substr(8)
 			DirAccess.make_dir_recursive_absolute(shots_dir)
+		elif a == "--inhouse":
+			inhouse = true
 		elif a.begins_with("--need="):
 			need = int(a.substr(7))
 		elif a.begins_with("--host="):
@@ -145,6 +148,14 @@ func _process(delta: float) -> void:
 				main.press("resume")
 				cd = 3.0
 		S.PLAY:
+			if inhouse:
+				var g = main.game
+				if not g.lv.houses.is_empty() and g.bot:
+					g.bot = false
+					var r: Rect2i = g.lv.houses[0]
+					g.me.pos = Vector2((r.position.x + r.size.x * 0.5) * 2.0, (r.position.y + 1.5) * 2.0)
+					shot_t = 1.0
+				return
 			pause_t -= 0.4
 			if pause_t <= 0.0 and not paused_once and net_role != "host":
 				paused_once = true

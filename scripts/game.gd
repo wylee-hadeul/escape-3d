@@ -178,6 +178,8 @@ func _process(delta: float) -> void:
 	_sync_nodes(delta)
 	_update_camera(delta)
 	_draw_cones()
+	if me != null:
+		world.set_inside(Level.cell_of(me.pos))
 
 
 func _move_me(delta: float) -> void:

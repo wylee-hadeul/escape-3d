@@ -14,6 +14,7 @@ var keys: Array = []          # Vector2i
 var houses: Array = []        # Rect2i (집/창고/경비실/동물 집)
 var rooms: Array = []         # Rect2i (교실/감방/우리 안쪽)
 var used: Array = []
+var road := PackedByteArray()  # 마을: 1이면 찻길
 var rng := RandomNumberGenerator.new()
 
 
@@ -31,10 +32,13 @@ func generate(th: String, seed_v: int, size_lv: int) -> void:
 				g[y * w + x] = D.WALL
 	houses.clear()
 	rooms.clear()
+	road = PackedByteArray()
+	road.resize(w * h)
 	used.clear()
 	match theme:
 		"school": _gen_school()
 		"prison": _gen_prison()
+		"town": _gen_town()
 		_: _gen_zoo()
 	# 출구 (위쪽 벽) 바로 아래는 비운다
 	if exit_cell.x <= 0:
@@ -110,9 +114,17 @@ func _fill(r: Rect2i, v: int) -> void:
 			setc(Vector2i(x, y), v)
 
 
+## 들어갈 수 있는 집: 테두리는 벽, 안은 바닥, 아래쪽(카메라 쪽) 가운데에 문
 func _house(r: Rect2i) -> void:
-	_fill(r, D.HOUSE)
+	_fill(r, D.FLOOR)
+	_rect_line(r, D.HOUSE)
+	var door := Vector2i(r.position.x + r.size.x / 2, r.end.y - 1)
+	setc(door, D.FLOOR)
+	var out := door + Vector2i(0, 1)
+	if out.y < h - 1 and getc(out) != D.FLOOR:
+		setc(out, D.FLOOR)
 	houses.append(r)
+	rooms.append(Rect2i(r.position + Vector2i(1, 1), r.size - Vector2i(2, 2)))
 
 
 func _free(r: Rect2i) -> bool:
@@ -136,8 +148,8 @@ func _gen_school() -> void:
 		var q: Rect2i = quads[qi]
 		if qi == yard:
 			# 운동장: 창고(집) + 나무 + 벤치
-			var hw := 4
-			var hr := Rect2i(q.position.x + 1 if qi == 2 else q.end.x - hw - 1, q.end.y - 4, hw, 3)
+			var hw := 5
+			var hr := Rect2i(q.position.x + 1 if qi == 2 else q.end.x - hw - 1, q.end.y - 5, hw, 4)
 			_house(hr)
 			for i in 6:
 				var c := Vector2i(rng.randi_range(q.position.x, q.end.x - 1), rng.randi_range(q.position.y, q.end.y - 1))
@@ -203,7 +215,7 @@ func _gen_prison() -> void:
 			pass
 	var mid := Rect2i(1, 5, w - 2, h - 10)
 	# 경비실(집)
-	var hr := Rect2i(rng.randi_range(3, w / 2 - 6), mid.position.y + rng.randi_range(2, max(2, mid.size.y - 5)), 4, 3)
+	var hr := Rect2i(rng.randi_range(3, w / 2 - 7), mid.position.y + rng.randi_range(1, max(1, mid.size.y - 5)), 5, 4)
 	_house(hr)
 	used.append(hr)
 	# 운동장 울타리 (오른쪽)
@@ -240,7 +252,7 @@ func _gen_zoo() -> void:
 	for i in 30:
 		if rooms.size() >= 5:
 			break
-		var r := Rect2i(rng.randi_range(2, w - 10), rng.randi_range(3, h - 8), rng.randi_range(6, 8), rng.randi_range(5, 6))
+		var r := Rect2i(rng.randi_range(2, w - 11), rng.randi_range(3, h - 9), rng.randi_range(8, 9), rng.randi_range(6, 7))
 		if not _free(r):
 			continue
 		used.append(r)
@@ -255,14 +267,14 @@ func _gen_zoo() -> void:
 		var inner := Rect2i(r.position.x + 1, r.position.y + 1, r.size.x - 2, r.size.y - 2)
 		rooms.append(inner)
 		# 동물 집 (구석)
-		var hr := Rect2i(inner.position.x if rng.randf() < 0.5 else inner.end.x - 2, inner.position.y, 2, 2)
+		var hr := Rect2i(inner.position.x if rng.randf() < 0.5 else inner.end.x - 4, inner.position.y, 4, 3)
 		_house(hr)
 		var tc := Vector2i(rng.randi_range(inner.position.x, inner.end.x - 1), inner.end.y - 1)
 		if getc(tc) == D.FLOOR:
 			setc(tc, D.PROP)
 	# 매점/관리소 (큰 집)
 	for i in 20:
-		var r := Rect2i(rng.randi_range(2, w - 7), rng.randi_range(2, h - 6), rng.randi_range(3, 4), 3)
+		var r := Rect2i(rng.randi_range(2, w - 8), rng.randi_range(2, h - 7), 5, 4)
 		if _free(r):
 			used.append(r)
 			_house(r)
@@ -287,6 +299,71 @@ func _gen_zoo() -> void:
 					ok2 = false
 			if ok2:
 				setc(cc, D.WALL)
+
+
+## 그냥 마을: 찻길로 나뉜 블록마다 들어갈 수 있는 집, 마당 울타리, 나무, 공원
+func _gen_town() -> void:
+	var xs: Array = []
+	var x := 9
+	while x < w - 4:
+		xs.append(x)
+		x += 9
+	var ys: Array = []
+	var y := 8
+	while y < h - 4:
+		ys.append(y)
+		y += 8
+	for rx in xs:
+		for yy in range(1, h - 1):
+			for k in 2:
+				road[yy * w + rx + k] = 1
+	for ry in ys:
+		for xx in range(1, w - 1):
+			for k in 2:
+				road[(ry + k) * w + xx] = 1
+	# 블록
+	var bx: Array = [1]
+	for rx in xs:
+		bx.append(rx + 2)
+	var by: Array = [1]
+	for ry in ys:
+		by.append(ry + 2)
+	var park := rng.randi_range(0, bx.size() * by.size() - 1)
+	var bi := 0
+	for i in bx.size():
+		var x0: int = bx[i]
+		var x1: int = (xs[i] - 1) if i < xs.size() else w - 2
+		for j in by.size():
+			var y0: int = by[j]
+			var y1: int = (ys[j] - 1) if j < ys.size() else h - 2
+			var blk := Rect2i(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
+			if bi == park or blk.size.x < 6 or blk.size.y < 5:
+				# 공원: 나무와 벤치
+				for k in blk.size.x * blk.size.y / 5:
+					var c := Vector2i(rng.randi_range(blk.position.x, blk.end.x - 1), rng.randi_range(blk.position.y, blk.end.y - 1))
+					setc(c, D.PROP)
+			else:
+				var hw: int = min(rng.randi_range(4, 6), blk.size.x - 1)
+				var hh: int = min(rng.randi_range(4, 5), blk.size.y - 1)
+				var hr := Rect2i(rng.randi_range(blk.position.x, blk.end.x - hw), blk.position.y, hw, hh)
+				_house(hr)
+				# 마당 울타리 (일부만)
+				for xx in range(blk.position.x, blk.end.x):
+					if rng.randf() < 0.55 and getc(Vector2i(xx, blk.end.y - 1)) == D.FLOOR and abs(xx - (hr.position.x + hr.size.x / 2)) > 0:
+						setc(Vector2i(xx, blk.end.y - 1), D.BARS)
+				for k in 2:
+					var c := Vector2i(rng.randi_range(blk.position.x, blk.end.x - 1), rng.randi_range(blk.position.y, blk.end.y - 1))
+					if getc(c) == D.FLOOR and not hr.grow(1).has_point(c):
+						setc(c, D.PROP)
+			rooms.append(blk)
+			bi += 1
+	# 길가에 세워 둔 차
+	for k in 5:
+		var c := Vector2i(rng.randi_range(2, w - 3), rng.randi_range(2, h - 3))
+		if road[c.y * w + c.x] == 1 and getc(c) == D.FLOOR:
+			setc(c, D.PROP)
+	var ex: int = xs[rng.randi() % xs.size()] if not xs.is_empty() else w / 2
+	exit_cell = Vector2i(ex, 0)
 
 
 ## 못 가는 곳이 없게: 갈 수 있는 곳과 못 가는 곳 사이의 벽/물건을 하나씩 연다

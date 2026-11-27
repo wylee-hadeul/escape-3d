@@ -33,6 +33,8 @@ func build(level, theme_id: String) -> void:
 		c.queue_free()
 	key_nodes.clear()
 	coin_nodes.clear()
+	house_nodes.clear()
+	inside_idx = -1
 	trap_nodes.clear()
 	# 빛
 	var sun := DirectionalLight3D.new()
@@ -97,7 +99,13 @@ func _floor_mat() -> StandardMaterial3D:
 	var img := Image.create(lv.w, lv.h, false, Image.FORMAT_RGB8)
 	for y in lv.h:
 		for x in lv.w:
-			img.set_pixel(x, y, th.floor if (x + y) % 2 == 0 else th.floor2)
+			var col: Color = th.floor if (x + y) % 2 == 0 else th.floor2
+			if lv.road.size() > 0 and lv.road[y * lv.w + x] == 1:
+				col = Color("616161") if (x + y) % 2 == 0 else Color("5c5c5c")
+			for hr in lv.houses:
+				if Rect2i(hr.position + Vector2i(1, 1), hr.size - Vector2i(2, 2)).has_point(Vector2i(x, y)):
+					col = Color("c8a27a") if (x + y) % 2 == 0 else Color("bd9670")
+			img.set_pixel(x, y, col)
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = ImageTexture.create_from_image(img)
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
@@ -160,7 +168,7 @@ func _bars(c: Vector2i) -> void:
 	var hor: bool = hs >= vs
 	n.rotation_degrees.y = 0 if hor else 90
 	var col: Color = th.bars
-	var hgt := WALL_H if theme == "prison" else 1.1
+	var hgt := WALL_H if theme == "prison" else (0.8 if theme == "town" else 1.1)
 	for i in 5:
 		M.part(n, M.cyl(0.05 if theme == "prison" else 0.08, hgt), col, Vector3(-0.8 + i * 0.4, hgt * 0.5, 0))
 	M.part(n, M.box(D.S, 0.1, 0.1), col, Vector3(0, hgt, 0))
@@ -199,6 +207,21 @@ func _prop(c: Vector2i) -> void:
 				M.part(n, M.box(1.4, 0.08, 0.35), Color("8d6e63"), Vector3(0, 0.42, -0.75))
 		"zoo":
 			_tree(n)
+		"town":  # 찻길엔 자동차, 나머지는 나무/벤치
+			if lv.road[c.y * lv.w + c.x] == 1:
+				var cols := [Color("e53935"), Color("1e88e5"), Color("fdd835"), Color("fafafa")]
+				var cc: Color = cols[(c.x * 7 + c.y * 3) % cols.size()]
+				M.part(n, M.box(1.0, 0.5, 1.8), cc, Vector3(0, 0.45, 0))
+				M.part(n, M.box(0.9, 0.4, 1.0), Color("90caf9"), Vector3(0, 0.88, -0.1))
+				for p in [Vector3(-0.5, 0.2, 0.6), Vector3(0.5, 0.2, 0.6), Vector3(-0.5, 0.2, -0.6), Vector3(0.5, 0.2, -0.6)]:
+					M.part(n, M.cyl(0.2, 0.15), Color("212121"), p, Vector3(0, 0, 90))
+			elif (c.x + c.y) % 3 == 0:
+				M.part(n, M.box(1.4, 0.1, 0.5), Color("8d6e63"), Vector3(0, 0.45, 0))
+				M.part(n, M.box(1.4, 0.4, 0.1), Color("8d6e63"), Vector3(0, 0.7, -0.25))
+				M.part(n, M.box(0.1, 0.45, 0.4), Color("424242"), Vector3(-0.6, 0.22, 0))
+				M.part(n, M.box(0.1, 0.45, 0.4), Color("424242"), Vector3(0.6, 0.22, 0))
+			else:
+				_tree(n)
 	props_root.add_child(n)
 
 
@@ -216,11 +239,15 @@ func _in_house_yard(c: Vector2i) -> bool:
 	return false
 
 
-## 집: 벽 몸통 + 세모 지붕 + 문 + 창문
+## 들어갈 수 있는 집: 벽(칸마다) + 세모 지붕 + 문 + 창문. 안에 들어가면 지붕이 사라지고 벽이 낮아진다
+var house_nodes: Array = []   # [안쪽 Rect2i, 지붕 Node3D, 벽 Node3D]
+var inside_idx := -1
+
+
 func _house(r: Rect2i) -> void:
 	var n := Node3D.new()
+	add_child(n)
 	var sz := Vector2(r.size.x * D.S, r.size.y * D.S)
-	n.position = Vector3(r.position.x * D.S + sz.x * 0.5, 0, r.position.y * D.S + sz.y * 0.5)
 	var body := Color("fff3e0")
 	var roof := Color("c62828")
 	var hgt := 2.2
@@ -230,19 +257,49 @@ func _house(r: Rect2i) -> void:
 		"prison":
 			body = Color("90a4ae"); roof = Color("37474f")
 		"zoo":
-			body = Color("bc8f5a"); roof = Color("e0b54a"); hgt = 1.6 if r.size.x <= 2 else 2.2
-	M.part(n, M.box(sz.x - 0.2, hgt, sz.y - 0.2), body, Vector3(0, hgt * 0.5, 0))
+			body = Color("bc8f5a"); roof = Color("e0b54a")
+		"town":
+			var roofs := [Color("c62828"), Color("1565c0"), Color("2e7d32"), Color("6d4c41")]
+			roof = roofs[(r.position.x + r.position.y) % roofs.size()]
+	var walls := Node3D.new()
+	n.add_child(walls)
+	var door_c := Vector2i(r.position.x + r.size.x / 2, r.end.y - 1)
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			var c := Vector2i(x, y)
+			if lv.getc(c) != D.HOUSE:
+				continue
+			var p := Vector3((x + 0.5) * D.S, hgt * 0.5, (y + 0.5) * D.S)
+			M.part(walls, M.box(D.S, hgt, D.S), body, p)
+			# 앞쪽 벽에 창문
+			if y == r.end.y - 1 and abs(x - door_c.x) == 1:
+				M.part(walls, M.box(0.9, 0.7, 0.06), Color("90caf9"), Vector3(p.x, 1.3, (y + 1) * D.S + 0.01))
+	# 문틀 + 열린 문짝
+	var dp := Vector3((door_c.x + 0.5) * D.S, 0, (door_c.y + 1) * D.S)
+	M.part(walls, M.box(D.S, 0.5, D.S), body, Vector3(dp.x, hgt - 0.25, dp.z - D.S * 0.5))
+	M.part(walls, M.box(0.12, hgt - 0.5, 0.9), Color("6d4c41"), Vector3(dp.x - D.S * 0.5 + 0.1, (hgt - 0.5) * 0.5, dp.z + 0.4))
+	# 안쪽 가구 (벽에 붙여서): 침대, 탁자, 깔개
+	var ix := (r.position.x + 1) * D.S
+	var iy := (r.position.y + 1) * D.S
+	var iw := (r.size.x - 2) * D.S
+	var ih := (r.size.y - 2) * D.S
+	M.part(n, M.box(iw * 0.5, 0.02, ih * 0.5), Color("e57373") if theme != "prison" else Color("78909c"), Vector3(ix + iw * 0.5, 0.02, iy + ih * 0.55))
+	M.part(n, M.box(0.9, 0.35, 1.6), Color("8d6e63"), Vector3(ix + 0.5, 0.2, iy + 0.85))
+	M.part(n, M.box(0.85, 0.12, 1.5), Color("fafafa"), Vector3(ix + 0.5, 0.42, iy + 0.85))
+	M.part(n, M.box(0.85, 0.14, 0.4), Color("90caf9"), Vector3(ix + 0.5, 0.52, iy + 0.3))
+	if iw >= 4.0:
+		M.part(n, M.box(1.0, 0.08, 0.6), Color("a1714f"), Vector3(ix + iw - 0.6, 0.7, iy + 0.35))
+		M.part(n, M.box(0.9, 0.66, 0.5), Color("795548"), Vector3(ix + iw - 0.6, 0.33, iy + 0.35))
+		M.part(n, M.ball(0.15), Color("ffca28"), Vector3(ix + iw - 0.4, 0.88, iy + 0.35))
+	var roof_n := Node3D.new()
+	n.add_child(roof_n)
 	var pr := PrismMesh.new()
-	pr.size = Vector3(sz.x + 0.3, 1.2 if hgt > 2.0 else 0.9, sz.y + 0.3)
-	M.part(n, pr, roof, Vector3(0, hgt + pr.size.y * 0.5, 0))
-	# 문과 창문은 카메라 쪽(+z)
-	var fz := sz.y * 0.5 - 0.08
-	M.part(n, M.box(0.8, 1.4 if hgt > 2.0 else 1.0, 0.1), Color("6d4c41"), Vector3(0, (1.4 if hgt > 2.0 else 1.0) * 0.5, fz))
-	if sz.x >= 5.0:
-		for sx in [-1.0, 1.0]:
-			M.part(n, M.box(0.7, 0.6, 0.1), Color("90caf9"), Vector3(sx * sz.x * 0.3, 1.3, fz))
-			M.part(n, M.box(0.8, 0.7, 0.06), Color("fafafa"), Vector3(sx * sz.x * 0.3, 1.3, fz - 0.03))
-	var names := {"school": "창고", "prison": "경비실", "zoo": "동물 집" if r.size.x <= 2 else "매점"}
+	pr.size = Vector3(sz.x + 0.4, 1.3, sz.y + 0.4)
+	var rp := Vector3(r.position.x * D.S + sz.x * 0.5, hgt + 0.65, r.position.y * D.S + sz.y * 0.5)
+	M.part(roof_n, pr, roof, rp)
+	if theme == "town":
+		M.part(roof_n, M.box(0.4, 0.9, 0.4), Color("8d6e63"), rp + Vector3(sz.x * 0.25, 0.4, 0))  # 굴뚝
+	var names := {"school": "창고", "prison": "경비실", "zoo": "동물 집" if r.size.x <= 4 else "매점", "town": "집"}
 	var lab := Label3D.new()
 	lab.text = names.get(theme, "집")
 	lab.font = load("res://fonts/Jua-Regular.ttf")
@@ -250,9 +307,24 @@ func _house(r: Rect2i) -> void:
 	lab.pixel_size = 0.006
 	lab.outline_size = 12
 	lab.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	lab.position = Vector3(0, hgt + 1.5, 0)
-	n.add_child(lab)
-	add_child(n)
+	lab.position = rp + Vector3(0, 1.4, 0)
+	roof_n.add_child(lab)
+	house_nodes.append([Rect2i(r.position + Vector2i(1, 1), r.size - Vector2i(2, 2)), roof_n, walls])
+
+
+## 내가 집 안에 있으면 그 집 지붕을 치워서 안이 보이게
+func set_inside(c: Vector2i) -> void:
+	var idx := -1
+	for i in house_nodes.size():
+		if house_nodes[i][0].has_point(c):
+			idx = i
+	if idx == inside_idx:
+		return
+	inside_idx = idx
+	for i in house_nodes.size():
+		var inside := i == idx
+		house_nodes[i][1].visible = not inside
+		house_nodes[i][2].scale.y = 0.3 if inside else 1.0
 
 
 func _build_door() -> void:

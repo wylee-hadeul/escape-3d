@@ -127,10 +127,16 @@ static func _human(b: Node3D, kind: String) -> Array:
 			shirt = Color("ff8f00"); pants = Color("ff8f00"); hair = Color("212121"); hat = "mask"
 		"keeper":
 			shirt = Color("a1887f"); pants = Color("5d4037"); hat = "keeper"
+		"kid_m":
+			shirt = Color("43a047"); pants = Color("1565c0"); hat = "cap"
+		"kid_f":
+			shirt = Color("f06292"); pants = Color("7e57c2"); hair = Color("6d4c41")
+		"tagger":
+			shirt = Color("e53935"); pants = Color("212121"); hat = "band"
 	var limbs: Array = []
 	limbs.append(limb(b, Vector3(-0.13, 0.75, 0), box(0.18, 0.75, 0.2), pants, 0.75))
 	limbs.append(limb(b, Vector3(0.13, 0.75, 0), box(0.18, 0.75, 0.2), pants, 0.75))
-	if female and kind.begins_with("student"):
+	if female and (kind.begins_with("student") or kind.begins_with("kid")):
 		part(b, cyl(0.34, 0.35, 0.24), pants, Vector3(0, 0.72, 0))  # 치마
 	part(b, box(0.5, 0.6, 0.3), shirt, Vector3(0, 1.08, 0))
 	if kind.begins_with("student"):
@@ -160,6 +166,12 @@ static func _human(b: Node3D, kind: String) -> Array:
 			part(b, box(0.08, 0.08, 0.02), Color("fdd835"), Vector3(0, 1.88, 0.3))
 		"mask":
 			part(b, box(0.56, 0.1, 0.05), Color("212121"), Vector3(0, 1.66, 0.22))
+		"cap":
+			part(b, ball(0.3), Color("fdd835"), Vector3(0, 1.75, 0), Vector3.ZERO, Vector3(1, 0.6, 1))
+			part(b, box(0.36, 0.04, 0.24), Color("fdd835"), Vector3(0, 1.74, 0.26))
+		"band":
+			part(b, cyl(0.29, 0.08), Color("fafafa"), Vector3(0, 1.74, 0))
+			part(b, box(0.16, 0.2, 0.03), Color("fafafa"), Vector3(0, 1.62, -0.3))
 		"keeper":
 			part(b, cyl(0.42, 0.04), Color("c8b48a"), Vector3(0, 1.84, 0))
 			part(b, cyl(0.25, 0.18), Color("c8b48a"), Vector3(0, 1.93, 0))
