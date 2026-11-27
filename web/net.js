@@ -24,7 +24,7 @@
     G.peer = new Peer(PREFIX + code, { debug: 0 });
     G.peer.on('open', function (id) { G.myId = id; G.status = 'hosting'; });
     G.peer.on('connection', function (c) {
-      if (Object.keys(G.conns).length >= 3) {  // 최대 4명
+      if (Object.keys(G.conns).length >= 7) {  // 최대 8명
         c.on('open', function () { c.send({ t: 'full' }); setTimeout(function () { c.close(); }, 300); });
         return;
       }

@@ -22,6 +22,7 @@ var room := ""
 var buy_t := 8.0
 var shot_t := 6.0
 var results: Array = []
+var need := 2
 var pause_t := 15.0
 var paused_once := false
 
@@ -53,6 +54,8 @@ func _ready() -> void:
 		elif a.begins_with("--shots="):
 			shots_dir = a.substr(8)
 			DirAccess.make_dir_recursive_absolute(shots_dir)
+		elif a.begins_with("--need="):
+			need = int(a.substr(7))
 		elif a.begins_with("--host="):
 			net_role = "host"
 			room = a.substr(7)
@@ -127,13 +130,15 @@ func _process(delta: float) -> void:
 			main.force_code = room
 			main.press("go")
 		S.LOBBY:
-			if net_role == "host" and main.lobby.size() >= 2:
+			if net_role == "host" and main.lobby.size() >= need:
 				var ready := true
 				for pid in main.lobby:
 					if not main.lobby[pid].has("team"):
 						ready = false
 				if ready:
 					main.press("start")
+		S.CHAT:
+			main.press("say:%d" % (randi() % 6))
 		S.PAUSE:
 			if net_role != "host":
 				shot("pause")
@@ -146,6 +151,9 @@ func _process(delta: float) -> void:
 				print("[autoplay] rest")
 				main.press("rest")
 				cd = 3.0
+				return
+			if net_role != "" and randf() < 0.02:
+				main.press("talk")
 				return
 			buy_t -= 0.4
 			if buy_t <= 0.0:

@@ -41,6 +41,8 @@ class Actor:
 	var phase := 0.0
 	var stuck_t := 0.0
 	var last_pos := Vector2.ZERO
+	var bubble: Label3D
+	var bubble_t := 0.0
 
 
 var main
@@ -104,7 +106,7 @@ func setup(c: Dictionary, m) -> void:
 		a.pid = p.pid
 		a.ai = p.pid == ""
 		if a.team == "esc":
-			a.lives = 3 if not a.ai else 2
+			a.lives = 3 if not a.ai else 1
 			a.pos = _esc_spawn(esc_i)
 			esc_i += 1
 		else:
@@ -121,8 +123,12 @@ func setup(c: Dictionary, m) -> void:
 
 func _esc_spawn(i: int) -> Vector2:
 	var base: Vector2 = Level.center(lv.esc_spawn)
-	var offs := [Vector2.ZERO, Vector2(0.5, 0), Vector2(-0.5, 0), Vector2(0, 0.5), Vector2(0, -0.5)]
-	return base + offs[i % offs.size()]
+	# 여러 명이면 방 안에 흩어져서 시작
+	var offs := [Vector2.ZERO, Vector2(0.7, 0), Vector2(-0.7, 0), Vector2(0, 0.7), Vector2(0, -0.7), Vector2(0.7, 0.7), Vector2(-0.7, -0.7), Vector2(0.7, -0.7), Vector2(-0.7, 0.7)]
+	var p: Vector2 = base + offs[i % offs.size()]
+	if lv._hits(p, R, false):
+		return base
+	return p
 
 
 func _add_actor(id: int, team: String, model: String, nm: String) -> Actor:
@@ -684,6 +690,9 @@ func _sync_nodes(delta: float) -> void:
 		for i in limbs.size():
 			var l: Node3D = limbs[i]
 			l.rotation.x = sw * (1.0 if i % 2 == 0 else -1.0)
+		if a.bubble:
+			a.bubble_t -= delta
+			a.bubble.visible = a.bubble_t > 0.0
 		var body: Node3D = n.get_node("Body")
 		body.position.y = abs(sin(a.phase)) * 0.06
 		body.rotation.z = sin(t * 30.0) * 0.15 if a.stun_t > 0.0 else 0.0
@@ -711,6 +720,27 @@ func _draw_cones() -> void:
 		if a.team == "grd" and not a.out:
 			g.append([a.pos, a.yaw, VIEW, HALF])
 	world.draw_cones(g)
+
+
+## 말풍선 (머리 위 4초)
+func bubble(aid: int, txt: String) -> void:
+	var a: Actor = by_id.get(aid)
+	if a == null:
+		return
+	if a.bubble == null:
+		a.bubble = Label3D.new()
+		a.bubble.font = main.font
+		a.bubble.font_size = 72
+		a.bubble.pixel_size = 0.006
+		a.bubble.outline_size = 20
+		a.bubble.outline_modulate = Color(0.15, 0.0, 0.1)
+		a.bubble.modulate = Color.WHITE
+		a.bubble.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		a.bubble.no_depth_test = true
+		a.bubble.position = Vector3(0, 3.3, 0)
+		a.node.add_child(a.bubble)
+	a.bubble.text = txt
+	a.bubble_t = 4.5
 
 
 ## 미니맵/HUD에서 쓰는 정보

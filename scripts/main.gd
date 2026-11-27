@@ -7,9 +7,10 @@ const GameScript = preload("res://scripts/game.gd")
 const NetScript = preload("res://scripts/net.gd")
 const Level = preload("res://scripts/level.gd")
 
+const TOTAL := 8
 const SHORT := {"speed": "신발", "hide": "숨기", "dig": "벽 부수기", "radar": "레이더", "wall": "벽 세우기", "trap": "덫"}
 
-enum S { TITLE, MULTI, JOIN, THEME, GENDER, ROLE, LOBBY, PLAY, SHOP, RESULT, PAUSE }
+enum S { TITLE, MULTI, JOIN, THEME, GENDER, ROLE, LOBBY, PLAY, SHOP, RESULT, PAUSE, CHAT }
 
 var state := S.TITLE
 var view := Vector2(1280, 720)
@@ -42,6 +43,12 @@ var guest_n := 0
 var am_host := false
 var force_code := ""
 var pause_by := ""
+var chat_log: Array = []     # [이름, 글, 남은 시간]
+var chat_ret := S.PLAY
+const PHRASES := {
+	"esc": ["이쪽으로 와!", "열쇠 여기 있어!", "도와줘!", "조심해! 온다!", "같이 가자!", "고마워!", "ㅋㅋㅋ", "안녕!"],
+	"grd": ["저쪽으로 갔어!", "출구 지켜!", "여기 숨어 있어!", "잡았다!", "같이 막자!", "좋아!", "ㅋㅋㅋ", "안녕!"],
+}
 # 플레이 중
 var joy_finger := -1
 var joy_origin := Vector2.ZERO
@@ -212,6 +219,10 @@ func _process(delta: float) -> void:
 		n[1] -= delta
 		if n[1] <= 0.0:
 			notes.erase(n)
+	for c in chat_log.duplicate():
+		c[2] -= delta
+		if c[2] <= 0.0 and state != S.CHAT:
+			chat_log.erase(c)
 	if preview_model and preview.visible:
 		preview_model.rotation.y = t * 0.8
 		var limbs: Array = preview_model.get_meta("limbs")
@@ -240,16 +251,12 @@ func cur_lv() -> int:
 
 ## 사람 목록으로 AI 수를 정해 한 판 설정을 만든다 (혼자/방장)
 func _make_cfg(humans: Array) -> Dictionary:
-	var n_esc := humans.filter(func(h): return h.team == "esc").size()
-	var n_grd := humans.size() - n_esc
+	# 한 판은 항상 8명: 사람이 모자라면 컴퓨터가 채운다 (지키는 쪽 2~3명)
+	var n_grd := humans.filter(func(h): return h.team == "grd").size()
 	var lvv := cur_lv()
-	var ai_grd := 0
-	var ai_esc := 0
-	if n_grd == 0:
-		ai_grd = 2 + min(lvv, 6) / 2 + max(0, n_esc - 1)
-	else:
-		ai_grd = max(0, 2 - n_grd)
-		ai_esc = max(0, 3 - n_esc)
+	var grd_target := 2 + (1 if lvv >= 2 else 0)
+	var ai_grd: int = max(0, grd_target - n_grd)
+	var ai_esc: int = max(0, TOTAL - humans.size() - ai_grd)
 	var players: Array = []
 	var id := 1
 	for h in humans:
@@ -397,6 +404,8 @@ func _on_msg(from: String, d: Dictionary) -> void:
 				_lobby_set(from, d)
 			"pause":
 				set_pause(bool(d.on), lobby.get(from, {}).get("name", "친구"))
+			"chat":
+				_broadcast_chat(from, str(d.s).substr(0, 40))
 			_:
 				if game and state in [S.PLAY, S.SHOP]:
 					game.on_guest_msg(from, d)
@@ -420,6 +429,11 @@ func _on_msg(from: String, d: Dictionary) -> void:
 			_begin(cfg)
 		"money":
 			add_money(int(d.n), "동전")
+		"chat":
+			var mine := false
+			if game and int(d.a) >= 0 and game.me != null and game.me.id == int(d.a):
+				mine = true
+			show_chat(str(d.n), int(d.a), str(d.s), mine)
 		"pause":
 			if game and state in [S.PLAY, S.SHOP, S.PAUSE]:
 				game.paused = bool(d.on)
@@ -485,10 +499,13 @@ func buttons() -> Array:
 			if net.is_host:
 				out.append(_b("start", Rect2(40, v.y - 140, 480, 100), "게임 시작!", Color("43a047")))
 			out.append(_b("change", Rect2(40, v.y - 260, 230, 90), "캐릭터 바꾸기", Color("8e24aa")))
+			out.append(_b("talk", Rect2(290, v.y - 260, 230, 90), "말하기", Color("ec407a")))
 			out.append(_b("leave", Rect2(v.x - 220, 30, 180, 70), "나가기", Color("546e7a")))
 		S.PLAY:
 			out.append(_b("shop", Rect2(v.x - 190, v.y - 150, 160, 120), "상점", Color("f9a825")))
 			out.append(_b("rest", Rect2(v.x - 190, v.y - 260, 160, 90), "쉬기", Color("26a69a")))
+			if not solo:
+				out.append(_b("talk", Rect2(v.x - 190, v.y - 370, 160, 90), "말하기", Color("ec407a")))
 			var i := 0
 			for it in D.items(my_team(), theme):
 				var n: int = inv.get(my_team() + ":" + it.id, 0)
@@ -501,6 +518,12 @@ func buttons() -> Array:
 			for k in items.size():
 				out.append(_b("buy:" + items[k].id, Rect2(cx + 230, 150 + k * 115, 180, 90), "%d원" % items[k].price, Color("43a047") if money >= items[k].price else Color("9e9e9e")))
 			out.append(_b("close", Rect2(cx - 120, v.y - 110, 240, 80), "닫기", Color("546e7a")))
+		S.CHAT:
+			var ph: Array = PHRASES[my_team()]
+			for i in ph.size():
+				out.append(_b("say:%d" % i, Rect2(cx - 470 + (i % 4) * 237, v.y - 330 + (i / 4) * 95, 225, 82), ph[i], Color("ad1457")))
+			out.append(_b("type", Rect2(cx - 470, v.y - 140, 460, 82), "직접 쓰기", Color("6a1b9a")))
+			out.append(_b("chat_close", Rect2(cx + 10, v.y - 140, 460, 82), "닫기", Color("546e7a")))
 		S.PAUSE:
 			out.append(_b("resume", Rect2(cx - 250, v.y * 0.55, 240, 100), "계속하기", Color("43a047")))
 			out.append(_b("menu", Rect2(cx + 10, v.y * 0.55, 240, 100), "그만하기", Color("546e7a")))
@@ -576,6 +599,13 @@ func press(id: String) -> void:
 				game.paused = true
 		"rest":
 			_req_pause(true)
+		"talk":
+			chat_ret = state
+			set_state(S.CHAT)
+		"chat_close":
+			set_state(chat_ret)
+		"type":
+			_type_chat()
 		"resume":
 			_req_pause(false)
 		"close":
@@ -611,10 +641,55 @@ func press(id: String) -> void:
 						join_room(code_input)
 				elif code_input.length() < 4:
 					code_input += k
+			elif id.begins_with("say:"):
+				send_chat(PHRASES[my_team()][int(id.substr(4))])
+				set_state(chat_ret)
 			elif id.begins_with("buy:"):
 				_buy(id.substr(4))
 			elif id.begins_with("use:"):
 				_use(id.substr(4))
+
+
+# ------------------------------------------------------------------ 말하기
+
+func _type_chat() -> void:
+	if not OS.has_feature("web"):
+		show_toast("직접 쓰기는 웹에서 돼요")
+		return
+	var r = JavaScriptBridge.eval("(function(){var s=window.prompt('하고 싶은 말을 쓰세요 (40자)','');return s===null?'':s;})()", true)
+	var txt := str(r).strip_edges()
+	set_state(chat_ret)
+	if txt != "":
+		send_chat(txt)
+
+
+func send_chat(txt: String) -> void:
+	txt = txt.substr(0, 40)
+	if net.is_host:
+		_broadcast_chat("host", txt)
+	else:
+		net.send(net_host_id(), {"t": "chat", "s": txt})
+
+
+## 방장: 모두에게 전한다 (누가 말했는지와 캐릭터 번호 붙여서)
+func _broadcast_chat(pid: String, txt: String) -> void:
+	var nm: String = lobby.get(pid, {}).get("name", "친구")
+	var aid := -1
+	if game:
+		for a in game.actors:
+			if a.pid == pid:
+				aid = a.id
+	net.send("*", {"t": "chat", "n": nm, "a": aid, "s": txt})
+	show_chat(nm, aid, txt, pid == "host")
+
+
+func show_chat(nm: String, aid: int, txt: String, mine: bool) -> void:
+	chat_log.append([nm + ("(나)" if mine else ""), txt, 9.0])
+	if chat_log.size() > 6:
+		chat_log.pop_front()
+	if game and aid >= 0:
+		game.bubble(aid, txt)
+	print("[chat] ", nm, ": ", txt)
 
 
 ## 쉬기: 혼자면 바로, 같이 하면 모두 같이 멈춘다
@@ -671,6 +746,8 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		if state == S.JOIN and event.keycode >= KEY_0 and event.keycode <= KEY_9:
 			press("key:%d" % (event.keycode - KEY_0))
+		elif event.keycode in [KEY_ENTER, KEY_T] and state in [S.PLAY, S.LOBBY] and not solo:
+			press("talk")
 		elif event.keycode in [KEY_P, KEY_ESCAPE] and state in [S.PLAY, S.PAUSE]:
 			_req_pause(state == S.PLAY)
 		elif state == S.PLAY and event.keycode >= KEY_1 and event.keycode <= KEY_4:
@@ -736,7 +813,7 @@ func _draw_ui() -> void:
 			_txt(Vector2(60, 250), "가진 돈 %d원" % money, 30, Color("fff59d"))
 		S.MULTI:
 			_txt(Vector2(60, 140), "같이 하기", 80, Color("ffeb3b"))
-			_txt(Vector2(64, 190), "방을 만들고 코드를 친구에게 알려 주세요 (최대 4명)", 28)
+			_txt(Vector2(64, 190), "방을 만들고 코드를 친구에게 알려 주세요 (최대 8명)", 28)
 		S.JOIN:
 			_txt(Vector2(60, 110), "친구 방 코드 4자리", 50, Color("ffeb3b"))
 			_panel(Rect2(60, 140, 410, 90))
@@ -787,6 +864,23 @@ func _draw_ui() -> void:
 				_txt(Vector2(0, 300 + i * 50), lines[i], 40, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, v.x)
 			if not solo and not net.is_host:
 				_txt(Vector2(0, v.y - 230), "방장이 다시 시작하면 같이 시작해요", 28, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, v.x)
+	if state == S.CHAT:
+		if chat_ret == S.LOBBY:
+			_draw_lobby()
+		else:
+			_draw_hud()
+		ui.draw_rect(Rect2(0, v.y - 360, v.x, 360), Color(0, 0, 0, 0.6))
+		_txt(Vector2(v.x * 0.5 - 470, v.y - 345), "무슨 말을 할까요?", 30, Color("f8bbd0"))
+	if not solo and state in [S.PLAY, S.LOBBY, S.CHAT, S.SHOP]:
+		var y0 := 330.0 if state != S.LOBBY else 330.0
+		var x0 := 24.0 if state != S.LOBBY else 40.0
+		for i in chat_log.size():
+			var c: Array = chat_log[i]
+			var a: float = clamp(c[2], 0.0, 1.0) if state != S.CHAT else 1.0
+			var line := "%s: %s" % [c[0], c[1]]
+			var tw := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x
+			ui.draw_rect(Rect2(x0 - 8, y0 - 26 + i * 38, tw + 16, 34), Color(0, 0, 0, 0.45 * a))
+			_txt(Vector2(x0, y0 + i * 38), line, 26, Color(1, 0.9, 0.95, a), HORIZONTAL_ALIGNMENT_LEFT, -1, false)
 	for b in buttons():
 		_button(b)
 	# 역할 칸 위 글자/테마 카드 글자는 버튼 위에 다시
@@ -813,15 +907,17 @@ func _draw_lobby() -> void:
 	var v := view
 	_txt(Vector2(40, 100), "방 코드", 40, Color("ffeb3b"))
 	_txt(Vector2(200, 105), code if code != "" else "....", 80, Color.WHITE)
-	_txt(Vector2(40, 150), "배경: %s   |   친구에게 코드를 알려 주세요" % D.THEMES[theme].name, 28)
+	_txt(Vector2(40, 150), "배경: %s" % D.THEMES[theme].name, 32)
+	_txt(Vector2(40, 195), "친구에게 코드를 알려 주세요 (최대 8명)", 26)
+	_txt(Vector2(40, 235), "지금 %d명" % lobby.size(), 34, Color("a5d6a7"))
 	if net.status == "connecting":
-		_txt(Vector2(40, 200), "방을 여는 중...", 30, Color("fff59d"))
+		_txt(Vector2(40, 280), "방을 여는 중...", 30, Color("fff59d"))
 	elif net.status == "error":
-		_txt(Vector2(40, 200), "연결 문제: " + net.error, 30, Color("ff8a80"))
+		_txt(Vector2(40, 280), "연결 문제: " + net.error, 30, Color("ff8a80"))
 	var i := 0
 	for pid in lobby:
 		var p: Dictionary = lobby[pid]
-		var r := Rect2(40, 220 + i * 62, 520, 56)
+		var r := Rect2(v.x - 600, 150 + i * 62, 560, 56)
 		_panel(r)
 		var me_mark := " (나)" if (net.is_host and pid == "host") or (not net.is_host and pid == net.my_id) else ""
 		_txt(r.position + Vector2(16, 40), p.name + me_mark, 32, Color("fff59d"))
@@ -891,6 +987,8 @@ func _draw_minimap() -> void:
 			var col := Color(0, 0, 0, 0)
 			if c == D.WALL:
 				col = Color(1, 1, 1, 0.55)
+			elif c == D.HOUSE:
+				col = Color(0.85, 0.55, 0.35, 0.8)
 			elif c == D.BARS or c == D.BUILT:
 				col = Color(1, 0.8, 0.5, 0.5)
 			elif c == D.EXIT:
