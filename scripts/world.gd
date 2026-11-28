@@ -19,10 +19,20 @@ var door: Node3D
 var door_open := false
 var key_nodes := {}      # 인덱스 -> Node3D
 var coin_nodes := {}     # id -> Node3D
+var meal_nodes := {}     # id -> Node3D (점심시간 식판)
+var hole_nodes := {}     # id -> Node3D (땅굴 구멍)
 var trap_nodes: Array = []
 var cones: MeshInstance3D
 var cone_mesh: ImmediateMesh
 var t := 0.0
+var sun: DirectionalLight3D
+var e: Environment
+var night_k := 0.0       # 0 낮 ~ 1 밤
+var night_on := false
+var day_sun := 1.0
+var day_amb := 0.75
+var cone_mat: StandardMaterial3D
+var my_light: OmniLight3D
 
 
 func build(level, theme_id: String) -> void:
@@ -33,21 +43,27 @@ func build(level, theme_id: String) -> void:
 		c.queue_free()
 	key_nodes.clear()
 	coin_nodes.clear()
+	meal_nodes.clear()
+	hole_nodes.clear()
 	house_nodes.clear()
 	inside_idx = -1
 	trap_nodes.clear()
 	# 빛
-	var sun := DirectionalLight3D.new()
+	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55, 35, 0)
 	sun.light_energy = 1.0 if theme != "prison" else 0.8
+	day_sun = sun.light_energy
 	add_child(sun)
 	var env := WorldEnvironment.new()
-	var e := Environment.new()
+	e = Environment.new()
 	e.background_mode = Environment.BG_COLOR
 	e.background_color = th.sky
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color = Color(0.85, 0.85, 0.9)
 	e.ambient_light_energy = 0.75 if theme != "prison" else 0.6
+	day_amb = e.ambient_light_energy
+	night_k = 0.0
+	night_on = false
 	env.environment = e
 	add_child(env)
 	# 바닥 (체크무늬 2색)
@@ -74,8 +90,8 @@ func build(level, theme_id: String) -> void:
 	props_root = Node3D.new()
 	add_child(props_root)
 	rebuild()
-	for hr in lv.houses:
-		_house(hr)
+	for i in lv.houses.size():
+		_house(lv.houses[i], lv.house_kinds[i])
 	_build_door()
 	for i in lv.keys.size():
 		var k := _key_mesh()
@@ -92,7 +108,13 @@ func build(level, theme_id: String) -> void:
 	cm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	cm.cull_mode = BaseMaterial3D.CULL_DISABLED
 	cones.material_override = cm
+	cone_mat = cm
 	add_child(cones)
+	my_light = OmniLight3D.new()
+	my_light.omni_range = 7.0
+	my_light.light_energy = 0.0
+	my_light.light_color = Color(1.0, 0.95, 0.8)
+	add_child(my_light)
 
 
 func _floor_mat() -> StandardMaterial3D:
@@ -185,43 +207,46 @@ func _solid(c: Vector2i) -> bool:
 func _prop(c: Vector2i) -> void:
 	var n := Node3D.new()
 	n.position = Vector3((c.x + 0.5) * D.S, 0, (c.y + 0.5) * D.S)
-	match theme:
-		"school":  # 책상 + 의자 (학교 운동장이면 나무)
-			if _in_house_yard(c):
-				_tree(n)
-			else:
-				M.part(n, M.box(1.3, 0.1, 0.9), Color("a1714f"), Vector3(0, 0.75, -0.2))
-				M.part(n, M.box(1.1, 0.7, 0.7), Color("757575"), Vector3(0, 0.35, -0.2))
-				M.part(n, M.box(0.6, 0.5, 0.08), Color("a1714f"), Vector3(0, 0.75, 0.75))
-				M.part(n, M.box(0.6, 0.45, 0.5), Color("616161"), Vector3(0, 0.22, 0.5))
-				M.part(n, M.box(0.35, 0.05, 0.25), Color("fafafa"), Vector3(0.25, 0.82, -0.2))
-		"prison":  # 감방은 침대, 밖은 탁자
-			if c.y <= 3 or c.y >= lv.h - 4:
-				M.part(n, M.box(1.7, 0.35, 0.9), Color("546e7a"), Vector3(0, 0.3, 0))
-				M.part(n, M.box(1.6, 0.14, 0.85), Color("eceff1"), Vector3(0, 0.54, 0))
-				M.part(n, M.box(0.45, 0.14, 0.65), Color("fafafa"), Vector3(-0.55, 0.66, 0))
-			else:
-				M.part(n, M.box(1.4, 0.1, 1.0), Color("8d6e63"), Vector3(0, 0.75, 0))
-				M.part(n, M.box(0.2, 0.7, 0.2), Color("5d4037"), Vector3(0, 0.35, 0))
-				M.part(n, M.box(1.4, 0.08, 0.35), Color("8d6e63"), Vector3(0, 0.42, 0.75))
-				M.part(n, M.box(1.4, 0.08, 0.35), Color("8d6e63"), Vector3(0, 0.42, -0.75))
-		"zoo":
+	var k: int = lv.deco[c.y * lv.w + c.x]
+	var r := (c.x * 7 + c.y * 13) % 4
+	match k:
+		Level.DK_DESK:
+			M.part(n, M.box(1.3, 0.1, 0.9), Color("a1714f"), Vector3(0, 0.75, -0.2))
+			M.part(n, M.box(1.1, 0.7, 0.7), Color("757575"), Vector3(0, 0.35, -0.2))
+			M.part(n, M.box(0.6, 0.5, 0.08), Color("a1714f"), Vector3(0, 0.75, 0.75))
+			M.part(n, M.box(0.6, 0.45, 0.5), Color("616161"), Vector3(0, 0.22, 0.5))
+			M.part(n, M.box(0.35, 0.05, 0.25), Color("fafafa"), Vector3(0.25, 0.82, -0.2))
+		Level.DK_BED:
+			M.part(n, M.box(1.7, 0.35, 0.9), Color("546e7a"), Vector3(0, 0.3, 0))
+			M.part(n, M.box(1.6, 0.14, 0.85), Color("eceff1"), Vector3(0, 0.54, 0))
+		Level.DK_TABLE:
+			M.part(n, M.box(1.4, 0.1, 1.0), Color("8d6e63"), Vector3(0, 0.75, 0))
+			M.part(n, M.box(0.2, 0.7, 0.2), Color("5d4037"), Vector3(0, 0.35, 0))
+			M.part(n, M.box(1.4, 0.08, 0.35), Color("8d6e63"), Vector3(0, 0.42, 0.75))
+			M.part(n, M.box(1.4, 0.08, 0.35), Color("8d6e63"), Vector3(0, 0.42, -0.75))
+		Level.DK_ROCK:
+			M.part(n, M.ball(0.85), Color("9e9e9e") if r % 2 == 0 else Color("8d8d8d"), Vector3(0, 0.35, 0), Vector3(0, r * 40, 0), Vector3(1.0, 0.75, 0.85))
+			M.part(n, M.ball(0.5), Color("bdbdbd"), Vector3(0.45, 0.25, 0.3))
+		Level.DK_CAR:
+			var cols := [Color("e53935"), Color("1e88e5"), Color("fdd835"), Color("fafafa")]
+			var cc: Color = cols[r]
+			M.part(n, M.box(1.0, 0.5, 1.8), cc, Vector3(0, 0.45, 0))
+			M.part(n, M.box(0.9, 0.4, 1.0), Color("90caf9"), Vector3(0, 0.88, -0.1))
+			for p in [Vector3(-0.5, 0.2, 0.6), Vector3(0.5, 0.2, 0.6), Vector3(-0.5, 0.2, -0.6), Vector3(0.5, 0.2, -0.6)]:
+				M.part(n, M.cyl(0.2, 0.15), Color("212121"), p, Vector3(0, 0, 90))
+		Level.DK_BENCH:
+			M.part(n, M.box(1.4, 0.1, 0.5), Color("8d6e63"), Vector3(0, 0.45, 0))
+			M.part(n, M.box(1.4, 0.4, 0.1), Color("8d6e63"), Vector3(0, 0.7, -0.25))
+			M.part(n, M.box(0.1, 0.45, 0.4), Color("424242"), Vector3(-0.6, 0.22, 0))
+			M.part(n, M.box(0.1, 0.45, 0.4), Color("424242"), Vector3(0.6, 0.22, 0))
+		Level.DK_BUSH:
+			M.part(n, M.ball(0.8), Color("2e7d32"), Vector3(0, 0.5, 0), Vector3.ZERO, Vector3(1.1, 0.8, 1.1))
+			M.part(n, M.ball(0.5), Color("43a047"), Vector3(0.35, 0.75, 0.2))
+		Level.DK_CRATE:
+			M.part(n, M.box(1.3, 1.0, 1.3), Color("a1887f"), Vector3(0, 0.5, 0), Vector3(0, r * 20, 0))
+			M.part(n, M.box(1.34, 0.12, 1.34), Color("6d4c41"), Vector3(0, 0.75, 0), Vector3(0, r * 20, 0))
+		_:
 			_tree(n)
-		"town":  # 찻길엔 자동차, 나머지는 나무/벤치
-			if lv.road[c.y * lv.w + c.x] == 1:
-				var cols := [Color("e53935"), Color("1e88e5"), Color("fdd835"), Color("fafafa")]
-				var cc: Color = cols[(c.x * 7 + c.y * 3) % cols.size()]
-				M.part(n, M.box(1.0, 0.5, 1.8), cc, Vector3(0, 0.45, 0))
-				M.part(n, M.box(0.9, 0.4, 1.0), Color("90caf9"), Vector3(0, 0.88, -0.1))
-				for p in [Vector3(-0.5, 0.2, 0.6), Vector3(0.5, 0.2, 0.6), Vector3(-0.5, 0.2, -0.6), Vector3(0.5, 0.2, -0.6)]:
-					M.part(n, M.cyl(0.2, 0.15), Color("212121"), p, Vector3(0, 0, 90))
-			elif (c.x + c.y) % 3 == 0:
-				M.part(n, M.box(1.4, 0.1, 0.5), Color("8d6e63"), Vector3(0, 0.45, 0))
-				M.part(n, M.box(1.4, 0.4, 0.1), Color("8d6e63"), Vector3(0, 0.7, -0.25))
-				M.part(n, M.box(0.1, 0.45, 0.4), Color("424242"), Vector3(-0.6, 0.22, 0))
-				M.part(n, M.box(0.1, 0.45, 0.4), Color("424242"), Vector3(0.6, 0.22, 0))
-			else:
-				_tree(n)
 	props_root.add_child(n)
 
 
@@ -244,7 +269,7 @@ var house_nodes: Array = []   # [안쪽 Rect2i, 지붕 Node3D, 벽 Node3D]
 var inside_idx := -1
 
 
-func _house(r: Rect2i) -> void:
+func _house(r: Rect2i, kind := "home") -> void:
 	var n := Node3D.new()
 	add_child(n)
 	var sz := Vector2(r.size.x * D.S, r.size.y * D.S)
@@ -283,11 +308,28 @@ func _house(r: Rect2i) -> void:
 	var iy := (r.position.y + 1) * D.S
 	var iw := (r.size.x - 2) * D.S
 	var ih := (r.size.y - 2) * D.S
-	M.part(n, M.box(iw * 0.5, 0.02, ih * 0.5), Color("e57373") if theme != "prison" else Color("78909c"), Vector3(ix + iw * 0.5, 0.02, iy + ih * 0.55))
-	M.part(n, M.box(0.9, 0.35, 1.6), Color("8d6e63"), Vector3(ix + 0.5, 0.2, iy + 0.85))
-	M.part(n, M.box(0.85, 0.12, 1.5), Color("fafafa"), Vector3(ix + 0.5, 0.42, iy + 0.85))
-	M.part(n, M.box(0.85, 0.14, 0.4), Color("90caf9"), Vector3(ix + 0.5, 0.52, iy + 0.3))
-	if iw >= 4.0:
+	var is_lunch: bool = r == lv.lunch
+	if is_lunch:
+		# 급식실: 긴 식탁 + 의자 + 배식대
+		var rows := int(max(1, floor((ih - 1.0) / 2.0)))
+		for k in rows:
+			var tz := iy + 1.6 + k * 2.0
+			M.part(n, M.box(iw - 1.4, 0.08, 0.8), Color("ffcc80"), Vector3(ix + iw * 0.5, 0.72, tz))
+			M.part(n, M.box(iw - 1.8, 0.68, 0.5), Color("a1887f"), Vector3(ix + iw * 0.5, 0.34, tz))
+			M.part(n, M.box(iw - 1.6, 0.4, 0.3), Color("4fc3f7"), Vector3(ix + iw * 0.5, 0.2, tz - 0.65))
+			M.part(n, M.box(iw - 1.6, 0.4, 0.3), Color("4fc3f7"), Vector3(ix + iw * 0.5, 0.2, tz + 0.65))
+		M.part(n, M.box(iw - 0.4, 0.9, 0.6), Color("b0bec5"), Vector3(ix + iw * 0.5, 0.45, iy + 0.3))
+		for k in 3:
+			M.part(n, M.cyl(0.3, 0.35), Color("eceff1"), Vector3(ix + iw * (0.3 + 0.2 * k), 1.05, iy + 0.3))
+	elif kind == "class":
+		M.part(n, M.box(iw * 0.6, 1.0, 0.06), Color("2e7d32"), Vector3(ix + iw * 0.5, 1.2, iy + 0.04))  # 칠판
+	else:
+		M.part(n, M.box(iw * 0.5, 0.02, ih * 0.5), Color("e57373") if theme != "prison" else Color("78909c"), Vector3(ix + iw * 0.5, 0.02, iy + ih * 0.55))
+	if not is_lunch and kind != "class":
+		M.part(n, M.box(0.9, 0.35, 1.6), Color("8d6e63"), Vector3(ix + 0.5, 0.2, iy + 0.85))
+		M.part(n, M.box(0.85, 0.12, 1.5), Color("fafafa"), Vector3(ix + 0.5, 0.42, iy + 0.85))
+		M.part(n, M.box(0.85, 0.14, 0.4), Color("90caf9"), Vector3(ix + 0.5, 0.52, iy + 0.3))
+	if iw >= 4.0 and not is_lunch and kind != "class":
 		M.part(n, M.box(1.0, 0.08, 0.6), Color("a1714f"), Vector3(ix + iw - 0.6, 0.7, iy + 0.35))
 		M.part(n, M.box(0.9, 0.66, 0.5), Color("795548"), Vector3(ix + iw - 0.6, 0.33, iy + 0.35))
 		M.part(n, M.ball(0.15), Color("ffca28"), Vector3(ix + iw - 0.4, 0.88, iy + 0.35))
@@ -299,9 +341,12 @@ func _house(r: Rect2i) -> void:
 	M.part(roof_n, pr, roof, rp)
 	if theme == "town":
 		M.part(roof_n, M.box(0.4, 0.9, 0.4), Color("8d6e63"), rp + Vector3(sz.x * 0.25, 0.4, 0))  # 굴뚝
-	var names := {"school": "창고", "prison": "경비실", "zoo": "동물 집" if r.size.x <= 4 else "매점", "town": "집"}
+	var names := {"class": "교실", "bed": {"school": "기숙사 방", "prison": "감방"}.get(theme, "방"), "shed": "창고",
+		"guard": "경비실", "animal": "동물 방", "home": "집"}
 	var lab := Label3D.new()
-	lab.text = names.get(theme, "집")
+	lab.text = th.lunch if is_lunch else names.get(kind, "방")
+	if is_lunch:
+		lab.modulate = Color("fff59d")
 	lab.font = load("res://fonts/Jua-Regular.ttf")
 	lab.font_size = 64
 	lab.pixel_size = 0.006
@@ -393,6 +438,58 @@ func set_coins(list: Array) -> void:
 			coin_nodes.erase(id)
 
 
+## 땅굴 구멍: 많이 팔수록 구멍이 커지고 흙더미가 쌓인다
+func set_holes(list: Array) -> void:
+	var seen := {}
+	for hl in list:
+		var id := int(hl[0])
+		var pr: float = float(hl[3])
+		seen[id] = true
+		var n: Node3D = hole_nodes.get(id)
+		if n == null:
+			n = Node3D.new()
+			var hole := M.part(n, M.cyl(0.5, 0.02), Color("1b120c"), Vector3(0, 0.03, 0))
+			hole.name = "Hole"
+			var rim := M.part(n, M.cyl(0.6, 0.015), Color("6d4c41"), Vector3(0, 0.02, 0))
+			rim.name = "Rim"
+			var pile := M.part(n, M.ball(0.45), Color("8d6e63"), Vector3(0.75, 0, -0.2), Vector3.ZERO, Vector3(1, 0.5, 1))
+			pile.name = "Pile"
+			n.position = Vector3(float(hl[1]), 0, float(hl[2]))
+			add_child(n)
+			hole_nodes[id] = n
+		var k: float = 0.25 + pr * 0.85
+		n.get_node("Hole").scale = Vector3(k, 1, k)
+		n.get_node("Rim").scale = Vector3(k, 1, k)
+		n.get_node("Pile").scale = Vector3(0.3 + pr, (0.3 + pr) * 0.55, 0.3 + pr)
+	for id in hole_nodes.keys():
+		if not seen.has(id):
+			hole_nodes[id].queue_free()
+			hole_nodes.erase(id)
+
+
+## 점심시간 식판: 밥(흰 그릇) + 반찬
+func set_meals(list: Array) -> void:
+	var seen := {}
+	for c in list:
+		var id := int(c[0])
+		seen[id] = true
+		if not meal_nodes.has(id):
+			var n := Node3D.new()
+			M.part(n, M.box(0.7, 0.06, 0.5), Color("90a4ae"), Vector3.ZERO)
+			M.part(n, M.cyl(0.14, 0.12), Color("fafafa"), Vector3(-0.17, 0.08, 0.08))
+			M.part(n, M.ball(0.11), Color("fffde7"), Vector3(-0.17, 0.15, 0.08))
+			M.part(n, M.cyl(0.14, 0.1), Color("ff7043"), Vector3(0.17, 0.07, 0.08))
+			M.part(n, M.box(0.18, 0.06, 0.14), Color("66bb6a"), Vector3(-0.17, 0.06, -0.15))
+			M.part(n, M.box(0.18, 0.06, 0.14), Color("ffca28"), Vector3(0.17, 0.06, -0.15))
+			n.position = Vector3(float(c[1]), 0.8, float(c[2]))
+			add_child(n)
+			meal_nodes[id] = n
+	for id in meal_nodes.keys():
+		if not seen.has(id):
+			meal_nodes[id].queue_free()
+			meal_nodes.erase(id)
+
+
 func set_traps(list: Array, show: bool) -> void:
 	while trap_nodes.size() < list.size():
 		var n := Node3D.new()
@@ -441,14 +538,34 @@ func draw_cones(guards: Array) -> void:
 	cone_mesh.surface_end()
 
 
+func set_night(on: bool) -> void:
+	night_on = on
+
+
+## 밤 조명: 해/주변광을 줄이고, 지키는 쪽 시야는 손전등처럼 밝게
+func _update_night(delta: float) -> void:
+	night_k = move_toward(night_k, 1.0 if night_on else 0.0, delta * 0.6)
+	if sun == null:
+		return
+	sun.light_energy = lerp(day_sun, 0.05, night_k)
+	e.ambient_light_energy = lerp(day_amb, 0.32, night_k)
+	e.ambient_light_color = Color(0.85, 0.85, 0.9).lerp(Color(0.45, 0.5, 0.85), night_k)
+	e.background_color = Color(th.sky).lerp(Color("0d1430"), night_k)
+	cone_mat.albedo_color = Color(1.0, 0.9, 0.2, 0.28).lerp(Color(1.0, 0.97, 0.7, 0.42), night_k)
+	my_light.light_energy = 1.4 * night_k
+
+
 func _process(delta: float) -> void:
 	t += delta
+	_update_night(delta)
 	for i in key_nodes:
 		var k: Node3D = key_nodes[i]
 		k.rotation.y = t * 2.0
 		k.position.y = 0.9 + sin(t * 3.0 + i) * 0.12
 	for id in coin_nodes:
 		coin_nodes[id].rotation.y = t * 3.0
+	for id in meal_nodes:
+		meal_nodes[id].position.y = 0.8 + sin(t * 4.0 + id) * 0.05
 	if door:
 		var leaf: Node3D = door.get_node("Leaf")
 		var want := -1.9 if door_open else 0.0

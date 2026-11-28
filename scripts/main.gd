@@ -254,7 +254,7 @@ func _make_cfg(humans: Array) -> Dictionary:
 	# 한 판은 항상 8명: 사람이 모자라면 컴퓨터가 채운다 (지키는 쪽 2~3명)
 	var n_grd := humans.filter(func(h): return h.team == "grd").size()
 	var lvv := cur_lv()
-	var grd_target := 2 + (1 if lvv >= 2 else 0)
+	var grd_target := 3 + (1 if lvv >= 2 else 0)
 	var ai_grd: int = max(0, grd_target - n_grd)
 	var ai_esc: int = max(0, TOTAL - humans.size() - ai_grd)
 	var players: Array = []
@@ -306,6 +306,7 @@ func _begin(cfg: Dictionary) -> void:
 	var th: Dictionary = D.THEMES[cfg.theme]
 	if my_team() == "esc":
 		notify("%s 3개를 모아 %s(으)로 탈출하세요!" % [th.key, th.exit_name])
+		notify("땅 파기(G)로 땅굴을 파서 탈출할 수도 있어요. 방(집) 안에선 안 잡혀요!")
 	else:
 		notify("%s(을)를 잡아서 탈출을 막으세요!" % th.esc_team)
 
@@ -428,7 +429,7 @@ func _on_msg(from: String, d: Dictionary) -> void:
 			theme = cfg.theme
 			_begin(cfg)
 		"money":
-			add_money(int(d.n), "동전")
+			add_money(int(d.n), str(d.get("w", "동전")))
 		"chat":
 			var mine := false
 			if game and int(d.a) >= 0 and game.me != null and game.me.id == int(d.a):
@@ -504,6 +505,8 @@ func buttons() -> Array:
 		S.PLAY:
 			out.append(_b("shop", Rect2(v.x - 190, v.y - 150, 160, 120), "상점", Color("f9a825")))
 			out.append(_b("rest", Rect2(v.x - 190, v.y - 260, 160, 90), "쉬기", Color("26a69a")))
+			if game and game.me != null and game.me.team == "esc" and not game.me.out:
+				out.append(_b("dig", Rect2(v.x - 340, v.y - 270, 140, 100), "그만 파기" if game.me.digging else "땅 파기", Color("6d4c41") if not game.me.digging else Color("d84315")))
 			if not solo:
 				out.append(_b("talk", Rect2(v.x - 190, v.y - 370, 160, 90), "말하기", Color("ec407a")))
 			var i := 0
@@ -599,6 +602,9 @@ func press(id: String) -> void:
 				game.paused = true
 		"rest":
 			_req_pause(true)
+		"dig":
+			if game:
+				game.set_dig(not game.me.digging)
 		"talk":
 			chat_ret = state
 			set_state(S.CHAT)
@@ -748,6 +754,8 @@ func _input(event: InputEvent) -> void:
 			press("key:%d" % (event.keycode - KEY_0))
 		elif event.keycode in [KEY_ENTER, KEY_T] and state in [S.PLAY, S.LOBBY] and not solo:
 			press("talk")
+		elif event.keycode == KEY_G and state == S.PLAY and game and game.me != null:
+			game.set_dig(not game.me.digging)
 		elif event.keycode in [KEY_P, KEY_ESCAPE] and state in [S.PLAY, S.PAUSE]:
 			_req_pause(state == S.PLAY)
 		elif state == S.PLAY and event.keycode >= KEY_1 and event.keycode <= KEY_4:
@@ -937,7 +945,8 @@ func _draw_hud() -> void:
 	_panel(Rect2(0, 0, v.x, 64), Color(0, 0, 0, 0.45))
 	var tl: int = max(0, int(ceil(game.time_left)))
 	_txt(Vector2(20, 46), "%d:%02d" % [tl / 60, tl % 60], 40, Color("ff8a80") if tl < 30 else Color.WHITE)
-	var kx := 150.0
+	_txt(Vector2(128, 44), "밤" if game.night else "낮", 30, Color("b39ddb") if game.night else Color("ffe082"))
+	var kx := 190.0
 	_txt(Vector2(kx, 44), th.key, 28)
 	for k in 3:
 		var got: bool = k < 3 - game.keys_left.size()
@@ -955,6 +964,10 @@ func _draw_hud() -> void:
 		else:
 			_txt(Vector2(v.x - 300, 44), "%s  남은 도망자 %d" % [team_name, game.esc_alive()], 28, Color("ff8a80"))
 	_draw_minimap()
+	if game.lunch_left > 0.0:
+		var br := Rect2(v.x * 0.5 - 270, v.y - 96, 540, 52)
+		_panel(br, Color(1.0, 0.6, 0.1, 0.85))
+		_txt(br.position + Vector2(0, 37), "점심시간! %s에 밥이 있어요  %d초" % [th.lunch, int(ceil(game.lunch_left))], 28, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, br.size.x)
 	# 알림
 	for i in notes.size():
 		var n: Array = notes[i]
@@ -969,6 +982,15 @@ func _draw_hud() -> void:
 			ui.draw_circle(Vector2(170, v.y - 160), 90, Color(1, 1, 1, 0.08))
 			ui.draw_circle(Vector2(170, v.y - 160), 40, Color(1, 1, 1, 0.2))
 			_txt(Vector2(80, v.y - 40), "왼쪽을 끌어서 움직여요", 24, Color(1, 1, 1, 0.6))
+	if game.me != null and game.me.digging:
+		var hl: Array = game.hole_near(game.me.pos)
+		var pr: float = hl[3] if not hl.is_empty() else 0.0
+		var bw := 420.0
+		var bp := Vector2(v.x * 0.5 - bw * 0.5, v.y * 0.62)
+		_panel(Rect2(bp - Vector2(10, 46), Vector2(bw + 20, 80)), Color(0, 0, 0, 0.55))
+		_txt(bp + Vector2(0, -12), "땅굴 파는 중... %d%%" % int(pr * 100.0), 30, Color("ffcc80"), HORIZONTAL_ALIGNMENT_CENTER, bw)
+		ui.draw_rect(Rect2(bp + Vector2(0, 2), Vector2(bw, 18)), Color(1, 1, 1, 0.2))
+		ui.draw_rect(Rect2(bp + Vector2(0, 2), Vector2(bw * pr, 18)), Color("ff9800"))
 	if game.me != null and game.me.stun_t > 0.0:
 		_txt(Vector2(0, v.y * 0.6), "덫에 걸렸다!", 60, Color("ff8a80"), HORIZONTAL_ALIGNMENT_CENTER, v.x)
 	if game.paused and state == S.SHOP:
@@ -995,6 +1017,13 @@ func _draw_minimap() -> void:
 				col = Color("66bb6a") if game.exit_open else Color("ef6c00")
 			if col.a > 0.0:
 				ui.draw_rect(Rect2(o + Vector2(x, y) * cs, Vector2(cs, cs)), col)
+	if lvv.lunch.size.x > 0:
+		var lr: Rect2i = lvv.lunch
+		var lc := Color("ffb74d") if game.lunch_left > 0.0 and int(game.t * 3.0) % 2 == 0 else Color(1, 0.7, 0.3, 0.5)
+		ui.draw_rect(Rect2(o + Vector2(lr.position) * cs, Vector2(lr.size) * cs), lc, false, 2.0)
+	if game.me != null and game.me.team == "esc":
+		for hl in game.holes:
+			ui.draw_circle(o + Vector2(hl[1], hl[2]) / D.S * cs, 3.5, Color("a1887f"))
 	for i in game.keys_left:
 		var k: Vector2i = lvv.keys[i]
 		ui.draw_circle(o + (Vector2(k) + Vector2(0.5, 0.5)) * cs, 4, Color("ffca28"))

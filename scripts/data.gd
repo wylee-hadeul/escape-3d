@@ -17,25 +17,25 @@ const THEMES := {
 		"name": "학교", "desc": "학생은 몰래 탈출, 선생님은 막기",
 		"floor": Color("c9a26b"), "floor2": Color("bf9760"), "wall": Color("f1e6cf"), "wall_top": Color("6d9c6a"),
 		"bars": Color("8d6e63"), "prop": Color("8d5a3b"), "exit": Color("43a047"), "sky": Color("9fd3f7"),
-		"key": "교문 열쇠", "exit_name": "교문", "esc_team": "학생", "grd_team": "선생님",
+		"key": "교문 열쇠", "lunch": "급식실", "exit_name": "교문", "esc_team": "학생", "grd_team": "선생님",
 	},
 	"prison": {
 		"name": "감옥", "desc": "도둑은 몰래 빠져나가고, 경찰은 막기",
 		"floor": Color("8a8f96"), "floor2": Color("7f848b"), "wall": Color("5a5f66"), "wall_top": Color("3e4349"),
 		"bars": Color("2b2b2b"), "prop": Color("6b5b4b"), "exit": Color("f9a825"), "sky": Color("4a5560"),
-		"key": "감방 열쇠", "exit_name": "탈출구", "esc_team": "도둑", "grd_team": "경찰",
+		"key": "감방 열쇠", "lunch": "식당", "exit_name": "탈출구", "esc_team": "도둑", "grd_team": "경찰",
 	},
 	"town": {
 		"name": "그냥 마을", "desc": "동네에서 술래를 피해 마을 밖으로",
 		"floor": Color("9ccc65"), "floor2": Color("93c25c"), "wall": Color("bcaaa4"), "wall_top": Color("8d6e63"),
 		"bars": Color("fafafa"), "prop": Color("2e7d32"), "exit": Color("ef6c00"), "sky": Color("a5d8ff"),
-		"key": "보물 열쇠", "exit_name": "마을 입구", "esc_team": "아이", "grd_team": "술래",
+		"key": "보물 열쇠", "lunch": "분식집", "exit_name": "마을 입구", "esc_team": "아이", "grd_team": "술래",
 	},
 	"zoo": {
 		"name": "동물원", "desc": "동물이 되어 사육사를 피해 탈출",
 		"floor": Color("7cb342"), "floor2": Color("72a83c"), "wall": Color("3f7d3a"), "wall_top": Color("2e6b2a"),
 		"bars": Color("8d6e4b"), "prop": Color("2e7d32"), "exit": Color("ef6c00"), "sky": Color("a5d8ff"),
-		"key": "우리 열쇠", "exit_name": "정문", "esc_team": "동물", "grd_team": "사육사",
+		"key": "우리 열쇠", "lunch": "매점", "exit_name": "정문", "esc_team": "동물", "grd_team": "사육사",
 	},
 }
 const THEME_ORDER := ["school", "prison", "zoo", "town"]

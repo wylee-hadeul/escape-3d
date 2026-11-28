@@ -9,7 +9,7 @@ const WorldScript = preload("res://scripts/world.gd")
 
 const R := 0.38            # 몸 반지름
 const CATCH := 1.05        # 잡히는 거리
-const VIEW := 11.0         # 시야 거리
+const VIEW := 13.0         # 시야 거리
 const HALF := 0.95         # 시야 반각 (라디안)
 
 
@@ -43,6 +43,10 @@ class Actor:
 	var last_pos := Vector2.ZERO
 	var bubble: Label3D
 	var bubble_t := 0.0
+	var digging := false
+	var home := 0          # 시작 자리 번호 (잡히면 돌아감)
+	var patrol_i := 0
+	var keeper := false    # 출구 지킴이 (AI 지키는 쪽 한 명)
 
 
 var main
@@ -76,6 +80,23 @@ var send_t := 0.0
 var rng := RandomNumberGenerator.new()
 var t := 0.0
 var end_sent := false
+## 점심시간: 한 판에 두 번. 급식실에 밥이 나오고, 지키는 쪽 AI는 밥 먹으러 간다
+const LUNCH_LEN := 18.0
+var lunch_times: Array = [25.0, 125.0]   # 시작하고 몇 초 뒤
+var lunch_n := 0
+var lunch_left := 0.0
+var meals: Array = []       # [id, x, z]
+var meal_id := 0
+var total_time := 180.0
+## 땅굴: 제자리에서 계속 파면 구멍이 깊어지고, 다 파면 탈출. 지키는 쪽이 밟으면 메워진다
+const DIG_TIME := 32.0
+## 낮/밤: 100초마다 60초 낮, 40초 밤. 밤에는 어둡고 지키는 쪽이 손전등 들고 방문 앞을 순찰
+const DAY_LEN := 60.0
+const CYCLE := 100.0
+var night := false
+var night_shift := 0.0      # 테스트용: 밤을 앞당긴다
+var holes: Array = []       # [id, x, z, 진행 0~1]
+var hole_id := 0
 var bot := false
 
 
@@ -94,6 +115,7 @@ func setup(c: Dictionary, m) -> void:
 	world.build(lv, c.theme)
 	keys_left = range(lv.keys.size())
 	time_left = 170.0 + 10.0 * min(int(c.lv), 6)
+	total_time = time_left
 	cam = Camera3D.new()
 	cam.fov = 50.0
 	add_child(cam)
@@ -107,11 +129,14 @@ func setup(c: Dictionary, m) -> void:
 		a.ai = p.pid == ""
 		if a.team == "esc":
 			a.lives = 3 if not a.ai else 1
+			a.home = esc_i
 			a.pos = _esc_spawn(esc_i)
 			esc_i += 1
 		else:
 			a.lives = 0
 			a.pos = Level.center(lv.grd_spawns[grd_i % lv.grd_spawns.size()])
+			a.patrol_i = grd_i * 3
+			a.keeper = a.ai and not actors.any(func(x): return x.keeper)
 			grd_i += 1
 		a.target_pos = a.pos
 		a.last_pos = a.pos
@@ -122,10 +147,11 @@ func setup(c: Dictionary, m) -> void:
 
 
 func _esc_spawn(i: int) -> Vector2:
-	var base: Vector2 = Level.center(lv.esc_spawn)
-	# 여러 명이면 방 안에 흩어져서 시작
-	var offs := [Vector2.ZERO, Vector2(0.7, 0), Vector2(-0.7, 0), Vector2(0, 0.7), Vector2(0, -0.7), Vector2(0.7, 0.7), Vector2(-0.7, -0.7), Vector2(0.7, -0.7), Vector2(-0.7, 0.7)]
-	var p: Vector2 = base + offs[i % offs.size()]
+	# 각자 자기 자리(방)에서 시작 - 맵 여기저기 흩어져 있다
+	var n: int = lv.esc_spawns.size()
+	var base: Vector2 = Level.center(lv.esc_spawns[i % n])
+	var offs := [Vector2.ZERO, Vector2(0.7, 0), Vector2(-0.7, 0), Vector2(0, 0.7), Vector2(0, -0.7)]
+	var p: Vector2 = base + offs[(i / n) % offs.size()]
 	if lv._hits(p, R, false):
 		return base
 	return p
@@ -191,6 +217,11 @@ func _move_me(delta: float) -> void:
 		v = _ai_dir(me, delta)
 	if me.stun_t > 0.0:
 		v = Vector2.ZERO
+	if me.digging:
+		if v.length() > 0.3:
+			set_dig(false)
+		else:
+			v = Vector2.ZERO
 	_walk(me, v, _speed(me), delta)
 
 
@@ -198,7 +229,7 @@ func _speed(a: Actor) -> float:
 	var s := 4.3 if a.team == "esc" else 4.4
 	if a.ai:
 		if a.team == "grd":
-			s = 3.75 + 0.06 * min(int(cfg.lv), 6) if a.chase_t > 0.0 else 2.7
+			s = 3.95 + 0.06 * min(int(cfg.lv), 6) if a.chase_t > 0.0 else (3.2 if night else 2.7)
 		else:
 			s = 3.5
 	if a.speed_t > 0.0:
@@ -225,6 +256,8 @@ func _host_tick(delta: float) -> void:
 		if a.ai and not a.out:
 			a.stun_t = max(a.stun_t - delta, 0.0)
 			var v := _ai_dir(a, delta) if a.stun_t <= 0.0 else Vector2.ZERO
+			if a.digging:
+				v = Vector2.ZERO
 			_walk(a, v, _speed(a), delta)
 	# 세운 벽은 잠시 뒤 사라진다
 	for b in built.duplicate():
@@ -232,6 +265,10 @@ func _host_tick(delta: float) -> void:
 		if b[1] <= 0.0:
 			built.erase(b)
 			_set_cell(b[0], D.FLOOR)
+	_night_tick()
+	_lunch_tick(delta)
+	if _dig_tick(delta):
+		return
 	# 동전
 	coin_t -= delta
 	if coin_t <= 0.0 and coins.size() < 6:
@@ -252,6 +289,14 @@ func _host_tick(delta: float) -> void:
 				if a.pos.distance_to(Vector2(c[1], c[2])) < 0.8:
 					coins.erase(c)
 					_give(a, 10)
+		# 점심 먹기 (사람은 돈, AI 지키는 쪽은 그냥 먹는다)
+		if lunch_left > 0.0 and (not a.ai or a.team == "grd"):
+			for m in meals.duplicate():
+				if a.pos.distance_to(Vector2(m[1], m[2])) < 0.85:
+					meals.erase(m)
+					if not a.ai:
+						_give(a, 25, "점심")
+					break
 		if a.team != "esc":
 			continue
 		# 열쇠
@@ -271,8 +316,8 @@ func _host_tick(delta: float) -> void:
 		if exit_open and Level.cell_of(a.pos) == lv.exit_cell:
 			_end("esc", a)
 			return
-		# 잡힘
-		if a.inv_t <= 0.0:
+		# 잡힘 (집 안에 있으면 안전)
+		if a.inv_t <= 0.0 and not lv.is_safe(Level.cell_of(a.pos)):
 			for gd in actors:
 				if gd.team == "grd" and not gd.out and gd.pos.distance_to(a.pos) < CATCH:
 					_caught(a, gd)
@@ -287,6 +332,7 @@ func _host_tick(delta: float) -> void:
 	world.set_door(exit_open)
 	world.set_keys(keys_left)
 	world.set_coins(coins)
+	world.set_meals(meals)
 	world.set_traps(traps, me != null and me.team == "grd")
 	if net_game:
 		snap_t -= delta
@@ -295,11 +341,88 @@ func _host_tick(delta: float) -> void:
 			main.net.send("*", _snapshot())
 
 
-func _give(a: Actor, n: int) -> void:
+func _give(a: Actor, n: int, why := "동전") -> void:
 	if a.pid == my_pid:
-		main.add_money(n, "동전")
+		main.add_money(n, why)
 	elif a.pid != "":
-		main.net.send(a.pid, {"t": "money", "n": n})
+		main.net.send(a.pid, {"t": "money", "n": n, "w": why})
+
+
+func _lunch_tick(delta: float) -> void:
+	if lunch_left > 0.0:
+		lunch_left -= delta
+		if lunch_left <= 0.0:
+			lunch_left = 0.0
+			meals.clear()
+			_lunch_note(false)
+			for a in actors:
+				if a.ai and a.team == "grd" and a.chase_t <= 0.0:
+					a.ai_t = 0.0
+		return
+	if lunch_n >= lunch_times.size() or lv.lunch.size.x == 0:
+		return
+	if total_time - time_left < float(lunch_times[lunch_n]):
+		return
+	lunch_n += 1
+	lunch_left = LUNCH_LEN
+	meals.clear()
+	for p in meal_spots():
+		meal_id += 1
+		meals.append([meal_id, p.x, p.y])
+	_lunch_note(true)
+	for a in actors:
+		if a.ai and a.team == "grd" and a.chase_t <= 0.0:
+			a.ai_t = 0.0
+
+
+func _night_tick() -> void:
+	var n: bool = fmod(total_time - time_left + night_shift, CYCLE) >= DAY_LEN
+	if n != night:
+		_set_night(n)
+
+
+func _set_night(n: bool) -> void:
+	night = n
+	world.set_night(n)
+	var th: Dictionary = D.THEMES[cfg.theme]
+	if n:
+		main.notify("밤이 됐어요! %s(이)가 손전등을 들고 순찰해요" % th.grd_team)
+		if me != null and me.team == "esc":
+			main.notify("방(집) 안에 있으면 안전해요")
+	else:
+		main.notify("아침이 밝았어요!")
+	for a in actors:
+		if a.ai and a.team == "grd" and a.chase_t <= 0.0:
+			a.ai_t = 0.0
+			a.goal = Vector2i(-1, -1)
+
+
+## 식탁 위 식판 자리 (월드 좌표)
+func meal_spots() -> Array:
+	var r: Rect2i = lv.lunch
+	var ix := (r.position.x + 1) * D.S
+	var iy := (r.position.y + 1) * D.S
+	var iw := (r.size.x - 2) * D.S
+	var ih := (r.size.y - 2) * D.S
+	var rows := int(max(1, floor((ih - 1.0) / 2.0)))
+	var out: Array = []
+	for k in rows:
+		var tz := iy + 1.6 + k * 2.0
+		var n := int(max(2, floor((iw - 1.4) / 1.1)))
+		for j in n:
+			var x := ix + 0.7 + (iw - 1.4) * (j + 0.5) / n
+			out.append(Vector2(snappedf(x, 0.01), snappedf(tz, 0.01)))
+	return out
+
+
+func _lunch_note(start: bool) -> void:
+	var th: Dictionary = D.THEMES[cfg.theme]
+	if start:
+		main.notify("점심시간! %s에 밥이 나왔어요 (먹으면 +25원)" % th.lunch)
+		if me != null and me.team == "esc":
+			main.notify("%s(이)가 밥 먹으러 가요. 지금이 기회!" % th.grd_team)
+	else:
+		main.notify("점심시간 끝!")
 
 
 func _stun(a: Actor, s: float) -> void:
@@ -314,10 +437,12 @@ func _caught(a: Actor, by: Actor) -> void:
 	var who: String = a.name if a.name != "" else D.THEMES[cfg.theme].esc_team
 	if a.lives <= 0:
 		a.out = true
+		a.digging = false
 		main.notify("%s(이)가 잡혔다! (탈락)" % who)
 	else:
 		a.inv_t = 2.5
-		a.pos = _esc_spawn(a.id)
+		a.digging = false
+		a.pos = _esc_spawn(a.home)
 		a.target_pos = a.pos
 		main.notify("%s(이)가 잡혔다! 처음 자리로... (남은 목숨 %d)" % [who, a.lives])
 		if a.pid != "" and a.pid != my_pid:
@@ -327,13 +452,13 @@ func _caught(a: Actor, by: Actor) -> void:
 		by.goal = Vector2i(-1, -1)
 
 
-func _end(winner: String, who) -> void:
+func _end(winner: String, who, how := "") -> void:
 	if status != "play":
 		return
 	status = winner
 	var msg := ""
 	if winner == "esc":
-		msg = "%s 탈출 성공!" % (who.name if who != null and who.name != "" else D.THEMES[cfg.theme].esc_team)
+		msg = "%s %s탈출 성공!" % [who.name if who != null and who.name != "" else D.THEMES[cfg.theme].esc_team, how]
 	else:
 		msg = "%s 승리! 아무도 못 나갔다" % D.THEMES[cfg.theme].grd_team
 	if net_game:
@@ -349,6 +474,91 @@ func _set_cell(c: Vector2i, v: int) -> void:
 	for a in actors:
 		if a.ai:
 			a.ai_t = 0.0
+
+
+# ------------------------------------------------------------------ 땅굴
+
+## 내 땅 파기 켜기/끄기
+func set_dig(on: bool) -> void:
+	if me == null or me.out or me.team != "esc":
+		return
+	if on and not can_dig_here(me.pos):
+		main.notify("여기는 땅을 팔 수 없어요")
+		return
+	me.digging = on
+	if not host:
+		main.net.send(main.net_host_id(), {"t": "dig", "on": on, "x": me.pos.x, "z": me.pos.y})
+
+
+func can_dig_here(p: Vector2) -> bool:
+	var c := Level.cell_of(p)
+	return lv.getc(c) == D.FLOOR and c.y > 0
+
+
+func hole_near(p: Vector2) -> Array:
+	for hl in holes:
+		if p.distance_to(Vector2(hl[1], hl[2])) < 0.9:
+			return hl
+	return []
+
+
+## 방장: 구멍 파기/메우기. 누가 다 파서 탈출하면 true
+func _dig_tick(delta: float) -> bool:
+	var changed := false
+	for a in actors:
+		if a.out or not a.digging:
+			continue
+		if a.team != "esc" or (a.moving and not a.ai):
+			a.digging = false
+			continue
+		var hl := hole_near(a.pos)
+		if hl.is_empty():
+			if not can_dig_here(a.pos):
+				a.digging = false
+				continue
+			hole_id += 1
+			hl = [hole_id, snappedf(a.pos.x, 0.01), snappedf(a.pos.y, 0.01), 0.0]
+			holes.append(hl)
+		var before: float = hl[3]
+		hl[3] = min(1.0, before + delta / DIG_TIME * (0.75 if a.ai else 1.0))
+		changed = true
+		# 땅 파는 소리: 가까운 AI 지키는 쪽이 들으러 온다
+		for th_v in [0.3, 0.6, 0.85]:
+			if before < th_v and hl[3] >= th_v:
+				var near: Actor = null
+				var nd := 1e9
+				for gd in actors:
+					if gd.ai and gd.team == "grd" and not gd.out and gd.chase_t <= 0.0:
+						var dd: float = gd.pos.distance_to(Vector2(hl[1], hl[2]))
+						if dd < nd:
+							nd = dd
+							near = gd
+				if near != null:
+					_set_goal(near, Level.cell_of(Vector2(hl[1], hl[2])))
+					near.ai_t = 12.0
+		if before < 0.5 and hl[3] >= 0.5 and me != null and me.team == "grd":
+			main.notify("어디선가 땅 파는 소리가... 구멍을 찾아 메우세요!")
+		if hl[3] >= 1.0:
+			main.notify("%s(이)가 땅굴을 다 팠다!" % (a.name if a.name != "" else D.THEMES[cfg.theme].esc_team))
+			world.set_holes(holes)
+			_end("esc", a, "땅굴로 ")
+			return true
+	# 지키는 쪽이 밟으면 메워진다
+	for hl in holes.duplicate():
+		for gd in actors:
+			if gd.team == "grd" and not gd.out and gd.pos.distance_to(Vector2(hl[1], hl[2])) < 0.9:
+				holes.erase(hl)
+				changed = true
+				main.notify("%s(이)가 구멍을 메웠다!" % (gd.name if gd.name != "" else D.THEMES[cfg.theme].grd_team))
+				for a in actors:
+					if a.digging and a.pos.distance_to(Vector2(hl[1], hl[2])) < 1.0:
+						a.digging = false
+						if a.pid != "" and a.pid != my_pid:
+							main.net.send(a.pid, {"t": "dig_stop"})
+				break
+	if changed:
+		world.set_holes(holes)
+	return false
 
 
 # ------------------------------------------------------------------ 아이템
@@ -465,16 +675,21 @@ func _set_goal(a: Actor, c: Vector2i) -> void:
 
 
 func can_see(gd: Actor, e: Actor) -> bool:
-	if e.out or e.hide_t > 0.0 or e.inv_t > 0.0:
+	if e.out or e.hide_t > 0.0 or e.inv_t > 0.0 or lv.is_safe(Level.cell_of(e.pos)):
 		return false
 	var d := gd.pos.distance_to(e.pos)
-	if d > VIEW:
+	if d > view_dist():
 		return false
 	if d > 2.2:
 		var dir := Vector2(sin(gd.yaw), cos(gd.yaw))
-		if dir.angle_to(e.pos - gd.pos) > HALF or dir.angle_to(e.pos - gd.pos) < -HALF:
+		var hf := HALF * (0.75 if night else 1.0)
+		if dir.angle_to(e.pos - gd.pos) > hf or dir.angle_to(e.pos - gd.pos) < -hf:
 			return false
 	return lv.los(gd.pos, e.pos)
+
+
+func view_dist() -> float:
+	return VIEW * (0.8 if night else 1.0)
 
 
 func _ai_guard_think(a: Actor, cell: Vector2i) -> void:
@@ -497,17 +712,57 @@ func _ai_guard_think(a: Actor, cell: Vector2i) -> void:
 		return
 	if a.chase_t > 0.0:
 		return  # 마지막으로 본 곳까지 간다
+	# 보이는 구멍은 메우러 간다
+	for hl in holes:
+		var hp := Vector2(hl[1], hl[2])
+		if a.pos.distance_to(hp) < view_dist() * 0.8 and lv.los(a.pos, hp):
+			var hc := Level.cell_of(hp)
+			if a.goal != hc:
+				_set_goal(a, hc)
+				a.ai_t = 3.0
+			return
 	if a.goal.x >= 0 and a.ai_t > 0.0:
 		return
+	if a.keeper or (exit_open and a.id % 2 == 0):
+		# 출구 지킴이: 출구 앞을 왔다 갔다
+		a.ai_t = 3.0
+		var kc := _near_floor(lv.exit_cell + Vector2i(0, 3), 3)
+		if kc.x >= 0:
+			_set_goal(a, kc)
+		return
+	if night and not lv.patrol.is_empty():
+		# 밤 순찰: 방문 앞을 차례로 돈다
+		var pc: Vector2i = lv.patrol[a.patrol_i % lv.patrol.size()]
+		if cell == pc or a.goal != pc:
+			if cell == pc:
+				a.patrol_i += 1
+				pc = lv.patrol[a.patrol_i % lv.patrol.size()]
+			_set_goal(a, pc)
+		a.ai_t = 1.0
+		return
+	if lunch_left > 0.0:
+		# 점심시간: 급식실 식판 쪽으로 가서 먹는다
+		a.ai_t = 2.5
+		var spots := meals.duplicate()
+		var c0 := Vector2i(-1, -1)
+		if not spots.is_empty():
+			var m: Array = spots[rng.randi() % spots.size()]
+			c0 = Level.cell_of(Vector2(m[1], m[2]))
+		else:
+			var ri: Rect2i = lv.lunch.grow(-1)
+			c0 = Vector2i(rng.randi_range(ri.position.x, ri.end.x - 1), rng.randi_range(ri.position.y, ri.end.y - 1))
+		if lv.getc(c0) == D.FLOOR:
+			_set_goal(a, c0)
+			return
 	# 순찰: 열쇠/출구 근처를 자주 돈다
 	a.ai_t = 6.0
 	var c := Vector2i(-1, -1)
 	var r := rng.randf()
-	if r < 0.35 and not keys_left.is_empty():
+	if r < 0.45 and not keys_left.is_empty():
 		var k: Vector2i = lv.keys[keys_left[rng.randi() % keys_left.size()]]
 		c = _near_floor(k, 3)
-	elif r < 0.5:
-		c = _near_floor(lv.exit_cell + Vector2i(0, 1), 3)
+	elif r < 0.75:
+		c = _near_floor(lv.exit_cell + Vector2i(0, 3), 3)
 	if c.x < 0:
 		c = _near_floor(Vector2i(rng.randi_range(1, lv.w - 2), rng.randi_range(1, lv.h - 2)), 4)
 	if c.x >= 0:
@@ -532,6 +787,7 @@ func _ai_esc_think(a: Actor, cell: Vector2i) -> void:
 		if gd.team == "grd" and not gd.out and gd.pos.distance_to(a.pos) < 8.0 and lv.los(gd.pos, a.pos):
 			threat = gd
 	if threat != null and a.inv_t <= 0.0:
+		a.digging = false
 		var dg: PackedInt32Array = lv.bfs(Level.cell_of(threat.pos), exit_open)
 		var dm: PackedInt32Array = lv.bfs(cell, exit_open)
 		var best := cell
@@ -540,6 +796,8 @@ func _ai_esc_think(a: Actor, cell: Vector2i) -> void:
 			if dm[i] < 0 or dm[i] > 7:
 				continue
 			var v: float = dg[i] * 1.0 - dm[i] * 0.35
+			if lv.safe[i] == 1:
+				v += 6.0
 			if exit_open and Vector2i(i % lv.w, i / lv.w) == lv.exit_cell:
 				v += 100.0
 			if v > bv:
@@ -548,8 +806,24 @@ func _ai_esc_think(a: Actor, cell: Vector2i) -> void:
 		_set_goal(a, best)
 		a.flee_t = 1.5
 		return
+	if threat != null and a.digging:
+		a.digging = false
 	if a.flee_t > 0.0 and a.goal.x >= 0:
 		return
+	# 땅굴 파는 아이: 집 안 구석에 숨어서 판다
+	if a.id % 4 == 2 and not lv.houses.is_empty() and threat == null and total_time - time_left > 30.0:
+		if a.digging:
+			return
+		var hr: Rect2i = lv.houses[a.id % lv.houses.size()]
+		var spot := Vector2i(hr.position.x + 1, hr.position.y + 1)
+		if lv.getc(spot) == D.FLOOR:
+			if cell == spot and a.pos.distance_to(Level.center(spot)) < 0.4:
+				a.digging = true
+				a.goal = spot
+				return
+			if a.goal != spot:
+				_set_goal(a, spot)
+			return
 	var tgt := Vector2i(-1, -1)
 	if keys_left.is_empty():
 		tgt = lv.exit_cell
@@ -579,8 +853,9 @@ func _snapshot() -> Dictionary:
 		if a.inv_t > 0.0: fl |= 4
 		if a.speed_t > 0.0: fl |= 8
 		if a.stun_t > 0.0: fl |= 16
+		if a.digging: fl |= 32
 		arr.append([a.id, snappedf(a.pos.x, 0.01), snappedf(a.pos.y, 0.01), snappedf(a.yaw, 0.01), 1 if a.moving else 0, fl, a.lives])
-	return {"t": "s", "a": arr, "k": keys_left, "o": exit_open, "c": coins, "tr": traps, "e": edits, "tm": snappedf(time_left, 0.1)}
+	return {"t": "s", "a": arr, "k": keys_left, "o": exit_open, "c": coins, "tr": traps, "e": edits, "tm": snappedf(time_left, 0.1), "lu": snappedf(lunch_left, 0.1), "ml": meals, "hl": holes, "nt": night}
 
 
 func _guest_tick(delta: float) -> void:
@@ -613,6 +888,10 @@ func on_guest_msg(from: String, d: Dictionary) -> void:
 			a.pos = Vector2(float(d.x), float(d.z))
 			a.yaw = float(d.y)
 			a.moving = int(d.m) == 1
+		"dig":
+			a.pos = Vector2(float(d.x), float(d.z))
+			a.moving = false
+			a.digging = bool(d.on) and a.team == "esc"
 		"use":
 			a.pos = Vector2(float(d.x), float(d.z))
 			a.yaw = float(d.y)
@@ -631,6 +910,8 @@ func on_host_msg(d: Dictionary) -> void:
 				a.out = fl & 1 != 0
 				a.lives = int(row[6])
 				a.inv_t = 1.0 if fl & 4 != 0 else 0.0
+				if a != me:
+					a.digging = fl & 32 != 0
 				if a == me:
 					if fl & 2 == 0:
 						me.hide_t = min(me.hide_t, 0.0)
@@ -645,6 +926,18 @@ func on_host_msg(d: Dictionary) -> void:
 			coins = d.c
 			traps = d.tr
 			time_left = float(d.tm)
+			var lu := float(d.get("lu", 0.0))
+			if lu > 0.0 and lunch_left <= 0.0:
+				_lunch_note(true)
+			elif lu <= 0.0 and lunch_left > 0.0:
+				_lunch_note(false)
+			lunch_left = lu
+			meals = d.get("ml", [])
+			world.set_meals(meals)
+			if bool(d.get("nt", false)) != night:
+				_set_night(bool(d.get("nt", false)))
+			holes = d.get("hl", [])
+			world.set_holes(holes)
 			var changed := false
 			for key in d.e:
 				var p: PackedStringArray = key.split(",")
@@ -660,6 +953,9 @@ func on_host_msg(d: Dictionary) -> void:
 			world.set_traps(traps, me.team == "grd")
 		"tp":
 			me.pos = Vector2(float(d.x), float(d.z))
+			me.digging = false
+		"dig_stop":
+			me.digging = false
 		"stun":
 			me.stun_t = float(d.s)
 		"end":
@@ -698,6 +994,10 @@ func _sync_nodes(delta: float) -> void:
 		var body: Node3D = n.get_node("Body")
 		body.position.y = abs(sin(a.phase)) * 0.06
 		body.rotation.z = sin(t * 30.0) * 0.15 if a.stun_t > 0.0 else 0.0
+		body.rotation.x = 0.35 + sin(t * 12.0) * 0.25 if a.digging else 0.0
+		if a.digging:
+			for i in limbs.size():
+				limbs[i].rotation.x = -1.2 + sin(t * 12.0 + i) * 0.5
 
 
 func _update_camera(delta: float) -> void:
@@ -710,17 +1010,19 @@ func _update_camera(delta: float) -> void:
 					focus = a.pos
 					break
 	var want := Vector3(focus.x, 0, focus.y)
-	var off := Vector3(0, 15.0, 7.0)
+	var off := Vector3(0, 17.0, 8.0)
 	var tgt := want + off
 	cam.position = cam.position.lerp(tgt, min(1.0, delta * 6.0))
 	cam.look_at(cam.position - off, Vector3.UP)
+	if me != null:
+		world.my_light.position = Vector3(me.pos.x, 2.5, me.pos.y)
 
 
 func _draw_cones() -> void:
 	var g: Array = []
 	for a in actors:
 		if a.team == "grd" and not a.out:
-			g.append([a.pos, a.yaw, VIEW, HALF])
+			g.append([a.pos, a.yaw, view_dist(), HALF * (0.75 if night else 1.0)])
 	world.draw_cones(g)
 
 

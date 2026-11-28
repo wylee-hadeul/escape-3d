@@ -24,6 +24,13 @@ var shot_t := 6.0
 var results: Array = []
 var need := 2
 var inhouse := false
+var lunch_test := false
+var dig_test := false
+var night_test := false
+var night_set := false
+var dig_started := false
+var lunch_set := false
+var lunch_tp := false
 var pause_t := 15.0
 var paused_once := false
 
@@ -57,6 +64,12 @@ func _ready() -> void:
 			DirAccess.make_dir_recursive_absolute(shots_dir)
 		elif a == "--inhouse":
 			inhouse = true
+		elif a == "--night":
+			night_test = true
+		elif a == "--dig":
+			dig_test = true
+		elif a == "--lunch":
+			lunch_test = true
 		elif a.begins_with("--need="):
 			need = int(a.substr(7))
 		elif a.begins_with("--host="):
@@ -148,6 +161,38 @@ func _process(delta: float) -> void:
 				main.press("resume")
 				cd = 3.0
 		S.PLAY:
+			if night_test and not night_set:
+				night_set = true
+				main.game.night_shift = 56.0
+				shot_t = 8.0
+			if dig_test:
+				var g3 = main.game
+				if not dig_started and g3.me != null and not g3.lv.houses.is_empty():
+					dig_started = true
+					g3.bot = false
+					var hr: Rect2i = g3.lv.houses[0]
+					g3.me.pos = Vector2((hr.position.x + 2.5) * 2.0, (hr.position.y + 1.5) * 2.0)
+					g3.set_dig(true)
+					print("[autoplay] dig start digging=%s" % g3.me.digging)
+					shot_t = 6.0
+				elif dig_started and not g3.me.digging and g3.status == "play":
+					g3.set_dig(true)
+				return
+			if lunch_test:
+				var g2 = main.game
+				if not lunch_set:
+					lunch_set = true
+					g2.lunch_times = [2.0, 60.0]
+				if g2.lunch_left > 0.0 and not lunch_tp and g2.me != null:
+					lunch_tp = true
+					var lr: Rect2i = g2.lv.lunch
+					g2.me.pos = Vector2((lr.position.x + lr.size.x * 0.5) * 2.0, (lr.end.y - 1.5) * 2.0)
+					g2.bot = false
+					print("[autoplay] lunch meals=%d" % g2.meals.size())
+					shot_t = 1.5
+				if lunch_tp and g2.lunch_left <= 0.0 and not g2.bot:
+					g2.bot = true
+					print("[autoplay] lunch over money=%d" % main.money)
 			if inhouse:
 				var g = main.game
 				if not g.lv.houses.is_empty() and g.bot:
